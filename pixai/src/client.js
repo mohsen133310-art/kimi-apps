@@ -140,7 +140,7 @@ form.addEventListener("submit", async (event) => {
   input.value = "";
   addBubble(text, "user");
 
-  if (/(بکش|نقاشی|عکس بساز|تصویر بساز)/.test(text)) {
+  if (/(بکش|نقاشی|عکس بساز|تصویر بساز)/.test(text) || isEditInstruction(text)) {
     document.querySelector('[data-tab="draw"]').click();
     document.getElementById("drawInput").value = text;
     if (typeof window.draw === "function") window.draw(text);
