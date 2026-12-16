@@ -99,14 +99,17 @@ window.editDrawing = async (prompt) => {
   }
 };
 
-function isEditInstruction(text) {
-  return /(حذف|پاک کن|بردار|اضافه کن|اضافه|بزرگ.?تر|بزرگ کن|کوچیک کن|کوچک کن|کوچک.?تر|تغییر بده|عوض کن|تغییر رنگ|رنگ .{1,25} (?:کن|بشه)|جابجا|ببرش|بیار)/u.test(text);
-}
-
-window.draw = async (prompt) => {
+window.draw = async (prompt, knownIntent = null) => {
   const text = String(prompt || "").trim();
   if (!text) return;
-  if (currentScene && isEditInstruction(text)) return window.editDrawing(text);
+  let intent = knownIntent;
+  if (!intent) {
+    try {
+      const classification = await client.call("classifyDrawingIntent", [text, Boolean(currentScene)]);
+      intent = classification?.intent || classification?.result?.intent || classification?.data?.intent || "create";
+    } catch { intent = currentScene ? "edit" : "create"; }
+  }
+  if (intent === "edit" && currentScene) return window.editDrawing(text);
   drawStatus.textContent = "PixAI داره طرح رو با هوش مصنوعی طراحی می‌کنه…";
   const drawButton = document.getElementById("drawBtn");
   drawButton.disabled = true;
@@ -140,10 +143,16 @@ form.addEventListener("submit", async (event) => {
   input.value = "";
   addBubble(text, "user");
 
-  if (/(بکش|نقاشی|عکس بساز|تصویر بساز)/.test(text) || isEditInstruction(text)) {
+  let drawingIntent = "chat";
+  try {
+    const classification = await client.call("classifyDrawingIntent", [text, Boolean(currentScene)]);
+    drawingIntent = classification?.intent || classification?.result?.intent || classification?.data?.intent || "chat";
+  } catch { drawingIntent = "chat"; }
+
+  if (drawingIntent === "edit" || drawingIntent === "create") {
     document.querySelector('[data-tab="draw"]').click();
     document.getElementById("drawInput").value = text;
-    if (typeof window.draw === "function") window.draw(text);
+    if (typeof window.draw === "function") window.draw(text, drawingIntent);
     return;
   }
 
