@@ -49,6 +49,10 @@ function asksToForgetName(message: string): boolean {
   return /(?:اسمم|نامم|اسم من).{0,18}(?:فراموش کن|پاک کن|حذف کن)|(?:فراموش کن|پاک کن|حذف کن).{0,18}(?:اسمم|نامم|اسم من)/u.test(message);
 }
 
+function asksToContinuePreviousChat(message: string): boolean {
+  return /(?:ادامه|ادامه بده|ادامه‌ش بده).{0,18}(?:چت|گفتگو|گفت‌وگو).{0,18}(?:قبلی|قبل)|(?:چت|گفتگو|گفت‌وگو).{0,18}(?:قبلی|قبل).{0,18}(?:ادامه|ادامه بده)/u.test(message);
+}
+
 type Env = {
   AI: Ai;
   BROWSER: Fetcher;
@@ -111,10 +115,22 @@ export class PixAgent extends Agent<Env, PixState> {
     }
 
     const currentProfile = this.state?.profile || profile;
-    const history = [
-      ...(this.state?.history || []),
-      { role: "user" as const, content: message }
-    ].slice(-10);
+    const previousHistory = this.state?.history || [];
+    const continuePrevious = asksToContinuePreviousChat(message);
+
+    if (continuePrevious && previousHistory.length === 0) {
+      stream.send("هنوز گفتگوی قبلی‌ای در حافظهٔ این مرورگر ندارم. اگر با همین مرورگر و همین دستگاه گفتگو کرده باشی، ممکن است تاریخچه پاک شده یا شناسهٔ مرورگر عوض شده باشد.");
+      stream.end();
+      return;
+    }
+
+    const history = continuePrevious
+      ? previousHistory.slice(-100)
+      : [...previousHistory, { role: "user" as const, content: message }].slice(-100);
+
+    const effectiveHistory = continuePrevious
+      ? [...history, { role: "user" as const, content: "لطفاً گفتگو را دقیقاً از آخرین نقطهٔ مکالمهٔ قبلی ادامه بده. پیام‌های قبلی را به‌عنوان زمینه در نظر بگیر و از کاربر نخواه دوباره موضوع را توضیح دهد." }]
+      : history;
 
     try {
       const ai = createAI({ binding: this.env.AI });
@@ -127,7 +143,7 @@ export class PixAgent extends Agent<Env, PixState> {
       const result = streamText({
         model: ai("@cf/zai-org/glm-4.7-flash"),
         system: `${SYSTEM_PROMPT}\n\nحافظهٔ شخصی این کاربر در همین مرورگر:\n${currentProfile.name ? `نامی که خود کاربر برای خطاب شدن گفته: ${currentProfile.name}. اگر طبیعی بود از همین نام استفاده کن؛ نام را با کاربران دیگر به اشتراک نگذار.` : "هنوز نامی برای این کاربر ذخیره نشده است. فقط اگر خودش صریحاً نامش را گفت، آن را ذخیره کن."}\nکاربر می‌تواند با گفتن «اسمم را فراموش کن» نام ذخیره‌شده را پاک کند.\n\nراهنمای مرتبط از ۵۰ کارت دانشی PixAI (این‌ها پاسخ آماده برای کپی نیستند؛ از آن‌ها برای ساخت پاسخ متناسب با سؤال استفاده کن):\n${getKnowledgeContext(message) || "کارت مستقیمی پیدا نشد؛ با دانش عمومی خودت پاسخ بده و در صورت نیاز سؤال روشن‌کننده بپرس."}`,
-        messages: history,
+        messages: effectiveHistory,
         tools: browserTools,
         stopWhen: stepCountIs(6),
         maxOutputTokens: 1100
@@ -141,7 +157,9 @@ export class PixAgent extends Agent<Env, PixState> {
       }
 
       this.setState({
-        history: [...history, { role: "assistant", content: answer }].slice(-10)
+        history: continuePrevious
+          ? [...history, { role: "assistant", content: answer }].slice(-100)
+          : [...history, { role: "assistant", content: answer }].slice(-100)
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "خطای ناشناخته";
