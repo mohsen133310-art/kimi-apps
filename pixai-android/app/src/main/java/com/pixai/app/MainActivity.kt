@@ -1,6 +1,9 @@
 package com.pixai.app
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Typeface
@@ -143,21 +146,87 @@ class MainActivity : Activity() {
             gravity = if (role == "user") Gravity.END else Gravity.START
             setPadding(0, dp(5), 0, dp(5))
         }
+        val maxBubbleWidth = (resources.displayMetrics.widthPixels * 0.84f).toInt()
+        if (role == "assistant" && text.trimStart().startsWith("/copy")) {
+            val copiedText = text.trimStart().removePrefix("/copy").trimStart()
+            addCopyCard(row, copiedText, maxBubbleWidth, "متن قابل کپی")
+        } else if (role == "assistant") {
+            val codePattern = Regex("`{3}([A-Za-z0-9_+.-]*)\\s*\\n([\\s\\S]*?)`{3}")
+            var cursor = 0
+            for (match in codePattern.findAll(text)) {
+                val before = text.substring(cursor, match.range.first).trim()
+                if (before.isNotEmpty()) addTextBubble(row, before, maxBubbleWidth, false)
+                val language = match.groupValues[1].ifBlank { "CODE" }
+                addCopyCard(row, match.groupValues[2].trimEnd(), maxBubbleWidth, language)
+                cursor = match.range.last + 1
+            }
+            val remainder = text.substring(cursor).trim()
+            if (remainder.isNotEmpty()) addTextBubble(row, remainder, maxBubbleWidth, false)
+            if (text.isBlank()) addTextBubble(row, "پاسخی دریافت نشد.", maxBubbleWidth, false)
+        } else {
+            addTextBubble(row, text, maxBubbleWidth, true)
+        }
+        messages.addView(row)
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun addTextBubble(row: LinearLayout, value: String, maxWidth: Int, isUser: Boolean) {
         val bubble = TextView(this).apply {
-            this.text = text
+            this.text = value
             textSize = 15f
-            setTextColor(if (role == "user") Color.WHITE else Color.rgb(43, 38, 59))
+            setTextColor(if (isUser) Color.WHITE else Color.rgb(43, 38, 59))
             setPadding(dp(15), dp(12), dp(15), dp(12))
-            background = rounded(
-                if (role == "user") purple else Color.WHITE,
-                dp(18)
-            )
-            maxWidth = (resources.displayMetrics.widthPixels * 0.82f).toInt()
+            background = rounded(if (isUser) purple else Color.WHITE, dp(18))
+            this.maxWidth = maxWidth
             setLineSpacing(dp(3).toFloat(), 1f)
         }
         row.addView(bubble)
-        messages.addView(row)
-        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun addCopyCard(row: LinearLayout, value: String, maxWidth: Int, label: String) {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(Color.WHITE, dp(16))
+        }
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val title = TextView(this).apply {
+            text = label
+            textSize = 12f
+            setTextColor(purple)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        top.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val copy = Button(this).apply {
+            text = "کپی"
+            textSize = 12f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = rounded(purple, dp(10))
+            setPadding(dp(8), 0, dp(8), 0)
+            setOnClickListener { copyToClipboard(value) }
+        }
+        top.addView(copy, LinearLayout.LayoutParams(dp(64), dp(38)))
+        card.addView(top)
+        val codeText = TextView(this).apply {
+            text = value
+            textSize = 13f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.rgb(42, 38, 55))
+            setPadding(dp(8), dp(10), dp(8), dp(8))
+            setTextIsSelectable(true)
+        }
+        card.addView(codeText)
+        row.addView(card)
+    }
+
+    private fun copyToClipboard(value: String) {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("PixAI", value))
+        Toast.makeText(this, "کپی شد", Toast.LENGTH_SHORT).show()
     }
 
     private fun sendMessage() {
@@ -172,9 +241,9 @@ class MainActivity : Activity() {
         history.add("user" to text)
         addMessage("user", text)
         val waiting = TextView(this).apply {
-            this.text = "PixAI در حال پاسخ‌گویی است…"
+            this.text = "در حال ارسال درخواست به سرور PixAI…"
             textSize = 14f
-            setTextColor(Color.GRAY)
+            setTextColor(purple)
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
         messages.addView(waiting)
@@ -202,7 +271,9 @@ class MainActivity : Activity() {
                     .put("model", selectedModel)
                     .toString()
                 connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                runOnUiThread { waiting.text = "درخواست ارسال شد؛ در انتظار پاسخ ${modelTitle()}…" }
                 val status = connection.responseCode
+                runOnUiThread { waiting.text = "پاسخ دریافت شد؛ در حال آماده‌سازی نمایش…" }
                 val stream = if (status in 200..299) connection.inputStream else connection.errorStream
                 val response = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 val json = JSONObject(response)
