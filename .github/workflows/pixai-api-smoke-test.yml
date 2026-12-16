@@ -52,7 +52,7 @@ jobs:
             -d '{"model":"pixai-1-lite","messages":[{"role":"user","content":"یک تصویر کارتونی ساده از یک گربه بساز."}]}' \
             "https://pixai-pix1.mkwrwsha83.workers.dev/api/mobile/chat?session=smoke-image")"
           if [ "$status" != "200" ]; then cat /tmp/pixai-image.json; echo; echo "Image tool failed with HTTP $status"; exit 1; fi
-          node -e 'const x=JSON.parse(require("fs").readFileSync("/tmp/pixai-image.json","utf8"));if(!x.generatedImage||!x.reply)process.exit(1);'
+          node -e 'const x=JSON.parse(require("fs").readFileSync("/tmp/pixai-image.json","utf8"));console.log(JSON.stringify({reply:x.reply,activity:x.activity,imageType:typeof x.generatedImage,imageLength:typeof x.generatedImage==="string"?x.generatedImage.length:JSON.stringify(x.generatedImage).length,imageKeys:x.generatedImage&&typeof x.generatedImage==="object"?Object.keys(x.generatedImage).slice(0,8):[]}));if(!x.generatedImage||!x.reply)process.exit(1);'
           echo "Image generation passed"
           echo "Testing 2D drawing tool"
           status="$(curl --silent --show-error -o /tmp/pixai-draw.json -w '%{http_code}' \
