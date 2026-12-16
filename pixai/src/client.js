@@ -135,6 +135,13 @@ function addBubble(text, who = "ai") {
   return item;
 }
 
+document.getElementById("newChat")?.addEventListener("click", async () => {
+  const button = document.getElementById("newChat"); button.disabled = true;
+  try { await client.call("resetConversation", []);
+    messages.replaceChildren(); addBubble("گفتگوی تازه شروع شد. چطور می‌تونم کمکت کنم؟");
+  } catch (error) { addBubble("شروع گفتگوی تازه ناموفق بود: " + (error?.message || String(error))); }
+  finally { button.disabled = false; }
+});
 const imageInput = document.getElementById("imageInput");
 const imagePreview = document.getElementById("imagePreview");
 const imagePreviewImg = document.getElementById("imagePreviewImg");
