@@ -55,12 +55,12 @@ async function answer(env,messages,prefs,reasoning){
  const level=["low","medium","high"].includes(reasoning)?reasoning:"medium";
  const enabled=level!=="off";
  const sys=["تو PixAI هستی؛ دستیار فارسی‌زبان. با همکاری ChatGPT و کوروش ساخته و روی Cloudflare اجرا می‌شوی. مدل پایه GLM-4.7-Flash است و از صفر آموزش اختصاصی ندیده‌ای. اگر پرسیدند سازنده‌ات کیست، شفاف بگو.","اگر متن قابل کپی خواست، پاسخ را با /copy شروع کن. کد را در بلوک Markdown سه‌تایی قرار بده. اگر کاربر JSON خواست، JSON معتبر و کامل بده.","پاسخ روشن و متناسب با سن کاربر باشد.",prefs.nickname?"کاربر را "+prefs.nickname+" صدا کن.":"","ترجیحات: "+String(prefs.personalization||""),"حافظهٔ ثبت‌شده توسط کاربر: "+String(prefs.memory||"")].filter(Boolean).join("\n");
- const payload={messages:[{role:"system",content:sys},...messages],max_tokens:enabled?(level==="high"?3800:3000):1800,temperature:0.65,chat_template_kwargs:{enable_thinking:enabled}};
+ const payload={messages:[{role:"system",content:sys},...messages],max_tokens:enabled?(level==="high"?2400:(level==="medium"?1500:1100)):1000,temperature:0.65,chat_template_kwargs:{enable_thinking:enabled}};
  if(enabled)payload.reasoning_effort=level;
  let result=await env.AI.run(MODEL,payload);let out=textOf(result);
  const root=result&&result.result?result.result:result;const choice=root&&root.choices&&root.choices[0];
  if(!out||(choice&&choice.finish_reason==="length")){
-  result=await env.AI.run(MODEL,{messages:[{role:"system",content:sys+"\nفقط پاسخ نهایی را بنویس."},...messages],max_tokens:1800,temperature:0.55,chat_template_kwargs:{enable_thinking:false}});
+  result=await env.AI.run(MODEL,{messages:[{role:"system",content:sys+"\nفقط پاسخ نهایی را بنویس."},...messages],max_tokens:1200,temperature:0.55,chat_template_kwargs:{enable_thinking:false}});
   out=textOf(result)||out;
  }
  if(!out)throw new Error("مدل متن نهایی نداد؛ تلاش دوباره هم ناموفق بود.");
