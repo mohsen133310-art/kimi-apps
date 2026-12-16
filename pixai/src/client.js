@@ -25,6 +25,73 @@ const client = new AgentClient({
   onError: (error) => console.error("PixAI agent connection:", error)
 });
 
+const canvas = document.getElementById("canvas");
+const drawStatus = document.getElementById("drawStatus");
+
+function renderScene(scene) {
+  if (!scene || !Array.isArray(scene.shapes)) throw new Error("نقشهٔ نقاشی قابل نمایش نیست.");
+  const ctx = canvas.getContext("2d");
+  const sx = canvas.width / 1000;
+  const sy = canvas.height / 570;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = /^#[0-9a-fA-F]{6}$/.test(scene.background || "") ? scene.background : "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  for (const shape of scene.shapes.slice(0, 45)) {
+    if (!shape || typeof shape !== "object") continue;
+    ctx.lineWidth = Math.max(1, Math.min(24, Number(shape.strokeWidth) || 5)) * sx;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    if (shape.type === "line") {
+      ctx.beginPath();
+      ctx.moveTo(shape.x1 * sx, shape.y1 * sy);
+      ctx.lineTo(shape.x2 * sx, shape.y2 * sy);
+      ctx.strokeStyle = shape.color;
+      ctx.stroke();
+    } else if (shape.type === "rect") {
+      ctx.beginPath();
+      ctx.rect(shape.x * sx, shape.y * sy, shape.w * sx, shape.h * sy);
+      ctx.fillStyle = shape.fill;
+      ctx.fill();
+      ctx.strokeStyle = shape.stroke;
+      ctx.stroke();
+    } else if (shape.type === "ellipse") {
+      ctx.beginPath();
+      ctx.ellipse(shape.cx * sx, shape.cy * sy, Math.max(1, shape.rx) * sx, Math.max(1, shape.ry) * sy, 0, 0, Math.PI * 2);
+      ctx.fillStyle = shape.fill;
+      ctx.fill();
+      ctx.strokeStyle = shape.stroke;
+      ctx.stroke();
+    } else if (shape.type === "polygon" && Array.isArray(shape.points) && shape.points.length >= 3) {
+      ctx.beginPath();
+      shape.points.forEach(([x, y], index) => index ? ctx.lineTo(x * sx, y * sy) : ctx.moveTo(x * sx, y * sy));
+      ctx.closePath();
+      ctx.fillStyle = shape.fill;
+      ctx.fill();
+      ctx.strokeStyle = shape.stroke;
+      ctx.stroke();
+    }
+  }
+}
+
+window.draw = async (prompt) => {
+  const text = String(prompt || "").trim();
+  if (!text) return;
+  drawStatus.textContent = "PixAI داره طرح رو با هوش مصنوعی طراحی می‌کنه…";
+  const drawButton = document.getElementById("drawBtn");
+  drawButton.disabled = true;
+  try {
+    const result = await client.call("draw", [text]);
+    const scene = result?.shapes ? result : (result?.result?.shapes ? result.result : result?.data?.shapes ? result.data : null);
+    if (!scene) throw new Error("پاسخ نقاشی از مدل دریافت نشد.");
+    renderScene(scene);
+    drawStatus.textContent = "نقاشی اختصاصی آماده شد! می‌تونی PNG ذخیره کنی یا توضیح تازه‌ای بدی.";
+  } catch (error) {
+    drawStatus.textContent = "ساخت نقاشی ناموفق بود: " + (error?.message || String(error));
+  } finally {
+    drawButton.disabled = false;
+  }
+};
+
 function addBubble(text, who = "ai") {
   const item = document.createElement("div");
   item.className = "msg " + who;
