@@ -15,7 +15,7 @@ type PixState = {
 type Env = {
   AI: Ai;
   BROWSER: Fetcher;
-  LOADER: unknown;
+  LOADER: WorkerLoader;
   ASSETS: Fetcher;
 };
 
