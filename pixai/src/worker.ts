@@ -139,6 +139,12 @@ export class PixAgent extends Agent<Env, PixState> {
 
   
   @callable()
+  async resetConversation() {
+    this.setState({ ...this.state, history: [] });
+    return { ok: true };
+  }
+
+  @callable()
   async analyzeImage(rawImage: string, rawPrompt = "این عکس را توصیف کن.") {
     const dataUrl = String(rawImage || "");
     const prompt = String(rawPrompt || "این عکس را توصیف کن.").trim().slice(0, 1200);
