@@ -106,9 +106,9 @@ export class PixAgent extends Agent<Env, PixState> {
         'یا {"type":"ellipse","cx":عدد,"cy":عدد,"rx":عدد,"ry":عدد,"fill":"#RRGGBB","stroke":"#RRGGBB","strokeWidth":عدد}',
         'یا {"type":"polygon","points":[[x,y],[x,y],[x,y]],"fill":"#RRGGBB","stroke":"#RRGGBB","strokeWidth":عدد}',
         "رنگ‌ها hex باشند؛ ترکیبی از خطوط و اشکال هندسی بساز؛ جزئیات ساده، رنگی و قابل تشخیص؛ اجزای اصلی داخل کادر؛ متن داخل تصویر نساز؛ هیچ کد اجرایی برنگردان."
-      ].join("\\n")
+      ].join("\n")
     });
-    const raw = result.text.trim().replace(/^\x60\x60\x60(?:json)?\\s*/i, "").replace(/\\s*\x60\x60\x60$/, "");
+    const raw = result.text.trim().replace(/^\x60\x60\x60(?:json)?\s*/i, "").replace(/\s*\x60\x60\x60$/, "");
     let parsed: any;
     try { parsed = JSON.parse(raw); } catch { throw new Error("مدل نتوانست نقشهٔ نقاشی معتبر بسازد؛ دوباره امتحان کن."); }
     if (!parsed || !Array.isArray(parsed.shapes)) throw new Error("ساختار نقاشی معتبر نیست.");
