@@ -106,6 +106,7 @@ function isEditInstruction(text) {
 window.draw = async (prompt) => {
   const text = String(prompt || "").trim();
   if (!text) return;
+  if (currentScene && isEditInstruction(text)) return window.editDrawing(text);
   drawStatus.textContent = "PixAI داره طرح رو با هوش مصنوعی طراحی می‌کنه…";
   const drawButton = document.getElementById("drawBtn");
   drawButton.disabled = true;
