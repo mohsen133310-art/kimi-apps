@@ -124,6 +124,54 @@ export class PixAgent extends Agent<Env, PixState> {
     return { background: colorOk(parsed.background) ? parsed.background : "#ffffff", shapes };
   }
 
+
+  @callable()
+  async editDrawing(rawPrompt: string, rawScene: unknown) {
+    const prompt = String(rawPrompt || "").trim().slice(0, 500);
+    if (!prompt) throw new Error("دستور ویرایش خالی است.");
+    let scene: any = rawScene;
+    if (typeof scene === "string") {
+      try { scene = JSON.parse(scene); } catch { throw new Error("نقاشی فعلی قابل خواندن نیست."); }
+    }
+    if (!scene || !Array.isArray(scene.shapes) || scene.shapes.length > 45) {
+      throw new Error("اول یک نقاشی بساز تا بتوانم آن را ویرایش کنم.");
+    }
+    const ai = createAI({ binding: this.env.AI });
+    const result = await generateText({
+      model: ai("@cf/zai-org/glm-4.7-flash"),
+      temperature: 0.2,
+      maxOutputTokens: 2600,
+      prompt: [
+        "تو ویرایشگر نقاشی دوبعدی PixAI هستی. نقاشی موجود را بر اساس دستور کاربر ویرایش کن.",
+        'فقط JSON معتبر با ساختار {"background":"#ffffff","shapes":[...]} برگردان؛ بدون markdown.',
+        "نقاشی فعلی: " + JSON.stringify(scene),
+        "دستور ویرایش کاربر: " + prompt,
+        "اصل مهم: فقط اجزای مربوط به دستور را تغییر بده و همهٔ اجزای نامرتبط را تا حد امکان عیناً حفظ کن.",
+        "برای حذف یک شیء، شکل‌های سازندهٔ همان شیء را حذف کن؛ برای تغییر رنگ، فقط رنگ همان شیء را عوض کن؛ برای افزودن، شکل‌های تازه اضافه کن.",
+        "حداکثر 45 شکل. مختصات x بین 0 تا 1000 و y بین 0 تا 570 باشد.",
+        '{"type":"line","x1":عدد,"y1":عدد,"x2":عدد,"y2":عدد,"color":"#RRGGBB","strokeWidth":عدد}',
+        '{"type":"rect","x":عدد,"y":عدد,"w":عدد,"h":عدد,"fill":"#RRGGBB","stroke":"#RRGGBB","strokeWidth":عدد}',
+        '{"type":"ellipse","cx":عدد,"cy":عدد,"rx":عدد,"ry":عدد,"fill":"#RRGGBB","stroke":"#RRGGBB","strokeWidth":عدد}',
+        '{"type":"polygon","points":[[x,y],[x,y],[x,y]],"fill":"#RRGGBB","stroke":"#RRGGBB","strokeWidth":عدد}',
+        "رنگ‌ها hex باشند. هیچ متن یا کد اجرایی تولید نکن."
+      ].join("\n")
+    });
+    const raw = result.text.trim().replace(/^\x60\x60\x60(?:json)?\s*/i, "").replace(/\s*\x60\x60\x60$/, "");
+    let parsed: any;
+    try { parsed = JSON.parse(raw); } catch { throw new Error("مدل نتوانست ویرایش معتبری بسازد؛ دوباره تلاش کن."); }
+    if (!parsed || !Array.isArray(parsed.shapes)) throw new Error("خروجی ویرایش معتبر نیست.");
+    const colorOk = (v: unknown) => typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v);
+    const numOk = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= -100 && v <= 1200;
+    const shapes = parsed.shapes.slice(0, 45).filter((shape: any) => {
+      if (!shape || !["line","rect","ellipse","polygon"].includes(shape.type)) return false;
+      if (shape.type === "line") return ["x1","y1","x2","y2","strokeWidth"].every(k => numOk(shape[k])) && colorOk(shape.color);
+      if (shape.type === "rect") return ["x","y","w","h","strokeWidth"].every(k => numOk(shape[k])) && colorOk(shape.fill) && colorOk(shape.stroke);
+      if (shape.type === "ellipse") return ["cx","cy","rx","ry","strokeWidth"].every(k => numOk(shape[k])) && colorOk(shape.fill) && colorOk(shape.stroke);
+      return Array.isArray(shape.points) && shape.points.length >= 3 && shape.points.length <= 20 && shape.points.every((p: any) => Array.isArray(p) && p.length === 2 && numOk(p[0]) && numOk(p[1])) && colorOk(shape.fill) && colorOk(shape.stroke);
+    });
+    return { background: colorOk(parsed.background) ? parsed.background : scene.background || "#ffffff", shapes };
+  }
+
   @callable({ streaming: true })
   async chat(stream: StreamingResponse, rawMessage: string) {
     const message = String(rawMessage || "").trim();
