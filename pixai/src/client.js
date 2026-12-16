@@ -1,0 +1,64 @@
+import { AgentClient } from "agents/client";
+
+const messages = document.getElementById("messages");
+const form = document.getElementById("chatForm");
+const input = document.getElementById("chatInput");
+
+const client = new AgentClient({
+  agent: "PixAgent",
+  name: "pixai-main",
+  host: window.location.host,
+  onError: (error) => console.error("PixAI agent connection:", error)
+});
+
+function addBubble(text, who = "ai") {
+  const item = document.createElement("div");
+  item.className = "msg " + who;
+  item.textContent = text;
+  messages.append(item);
+  messages.scrollTop = messages.scrollHeight;
+  return item;
+}
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const text = input.value.trim();
+  if (!text) return;
+
+  input.value = "";
+  addBubble(text, "user");
+
+  if (/(بکش|نقاشی|عکس بساز|تصویر بساز)/.test(text)) {
+    document.querySelector('[data-tab="draw"]').click();
+    document.getElementById("drawInput").value = text;
+    if (typeof window.draw === "function") window.draw(text);
+    return;
+  }
+
+  const output = addBubble("PixAI داره فکر می‌کنه و اگر لازم باشه وب رو می‌گرده…");
+  let receivedText = false;
+
+  try {
+    await client.call("chat", [text], {
+      onChunk: (chunk) => {
+        if (!receivedText) {
+          output.textContent = "";
+          receivedText = true;
+        }
+        const value = typeof chunk === "string"
+          ? chunk
+          : (chunk && typeof chunk.content === "string" ? chunk.content : String(chunk ?? ""));
+        output.textContent += value;
+        messages.scrollTop = messages.scrollHeight;
+      },
+      onDone: () => {
+        if (!receivedText) output.textContent = "پاسخی دریافت نشد.";
+      },
+      onError: (error) => {
+        output.textContent = "ارتباط با PixAI با خطا روبه‌رو شد: " + String(error);
+      }
+    });
+  } catch (error) {
+    output.textContent = "ارتباط با PixAI برقرار نشد. تنظیمات Worker را بررسی کن: " + (error?.message || String(error));
+  }
+});
