@@ -16,8 +16,8 @@ function session(req){return String(new URL(req.url).searchParams.get("session")
 function response(data,cors,status){return Response.json(data,{status:status||200,headers:cors});}
 function classify(t){
  const s=String(t||"").toLowerCase();
- if(/(نقاشی|کارتون|طرح دوبعدی|دوبعدی).*(بکش|بساز|طراحی|رسم)|(?:بکش|بساز|طراحی کن).*(نقاشی|کارتون)/.test(s))return "draw";
- if(/(عکس|تصویر|پوستر|لوگو).*(بساز|تولید کن|ایجاد کن|درست کن)|(?:بساز|تولید کن|ایجاد کن).*(عکس|تصویر|پوستر|لوگو)/.test(s))return "image";
+ if(/(نقاشی|طرح دوبعدی|دوبعدی).*(بکش|رسم کن|طراحی کن)|(?:بکش|رسم کن).*(نقاشی|طرح دوبعدی|دوبعدی)/.test(s))return "draw";
+ if(/(عکس|تصویر|پوستر|لوگو|تصویرسازی|کارتونی).*(بساز|تولید کن|ایجاد کن|درست کن|بکش)|(?:بساز|تولید کن|ایجاد کن|درست کن).*(عکس|تصویر|پوستر|لوگو|تصویرسازی|کارتونی)/.test(s))return "image";
  if(/(سرچ|جست.?وجو|گوگل کن|توی وب|در اینترنت|خبر امروز|آخرین خبر|قیمت امروز)/.test(s))return "web";
  return "chat";
 }
@@ -67,7 +67,7 @@ function drawingSafe(x){
 async function answer(env,messages,prefs,reasoning){
  const level=["low","medium","high"].includes(reasoning)?reasoning:"medium";
  const enabled=level!=="off";
- const sys=["تو PixAI هستی؛ دستیار فارسی‌زبان. با همکاری ChatGPT و کوروش ساخته و روی Cloudflare اجرا می‌شوی. مدل پایه GLM-4.7-Flash است و از صفر آموزش اختصاصی ندیده‌ای. اگر پرسیدند سازنده‌ات کیست، شفاف بگو.","اگر متن قابل کپی خواست، پاسخ را با /copy شروع کن. کد را در بلوک Markdown سه‌تایی قرار بده. اگر کاربر JSON خواست، JSON معتبر و کامل بده.","پاسخ روشن و متناسب با سن کاربر باشد.",prefs.nickname?"کاربر را "+prefs.nickname+" صدا کن.":"","ترجیحات: "+String(prefs.personalization||""),"حافظهٔ ثبت‌شده توسط کاربر: "+String(prefs.memory||"")].filter(Boolean).join("\n");
+ const sys=["تو PixAI هستی؛ دستیار فارسی‌زبان. با همکاری ChatGPT و کوروش ساخته و روی Cloudflare اجرا می‌شوی. مدل پایه GLM-4.7-Flash است و از صفر آموزش اختصاصی ندیده‌ای. اگر پرسیدند سازنده‌ات کیست، شفاف بگو.","پاسخ را به شکل متن عادی و خوانا بنویس. هرگز کل پاسخ را با /copy شروع نکن و پاسخ عادی را داخل کارت کپی قرار نده. فقط کدها را در بلوک Markdown سه‌تایی با نام زبان قرار بده. اگر کاربر JSON خواست، JSON معتبر را در بلوک کد بده.","پاسخ روشن و متناسب با سن کاربر باشد.",prefs.nickname?"کاربر را "+prefs.nickname+" صدا کن.":"","ترجیحات: "+String(prefs.personalization||""),"حافظهٔ ثبت‌شده توسط کاربر: "+String(prefs.memory||"")].filter(Boolean).join("\n");
  const payload={messages:[{role:"system",content:sys},...messages],max_tokens:enabled?(level==="high"?2400:(level==="medium"?1500:1100)):1000,temperature:0.65,chat_template_kwargs:{enable_thinking:enabled}};
  if(enabled)payload.reasoning_effort=level;
  let result=await env.AI.run(MODEL,payload);let out=textOf(result);
