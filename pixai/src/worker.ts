@@ -1,7 +1,7 @@
 import { Agent, callable, routeAgentRequest, type StreamingResponse } from "agents";
 import { createBrowserTools } from "agents/browser/ai";
 import { createAI } from "agents/models/ai-sdk";
-import { stepCountIs, streamText } from "ai";
+import { generateText, stepCountIs, streamText } from "ai";
 import { getKnowledgeContext } from "./knowledge";
 
 type ChatMessage = {
@@ -85,6 +85,44 @@ const SYSTEM_PROMPT = `تو PixAI، دستیار فارسی‌زبان نسخه 
 
 export class PixAgent extends Agent<Env, PixState> {
   initialState: PixState = { history: [], profile: {} };
+
+
+  @callable()
+  async draw(rawPrompt: string) {
+    const prompt = String(rawPrompt || "").trim().slice(0, 500);
+    if (!prompt) throw new Error("توضیح نقاشی خالی است.");
+    const ai = createAI({ binding: this.env.AI });
+    const result = await generateText({
+      model: ai("@cf/zai-org/glm-4.7-flash"),
+      temperature: 0.4,
+      maxOutputTokens: 2200,
+      prompt: [
+        "برای PixAI یک صحنهٔ نقاشی دوبعدی ساده و زیبا بساز. فقط JSON معتبر و بدون markdown برگردان.",
+        "توضیح کاربر: " + prompt,
+        'ساختار: {"background":"#ffffff","shapes":[...]}',
+        "حداکثر 45 شکل. مختصات x از 0 تا 1000 و y از 0 تا 570 باشد.",
+        'انواع مجاز: {"type":"line","x1":عدد,"y1":عدد,"x2":عدد,"y2":عدد,"color":"#RRGGBB","strokeWidth":عدد}',
+        'یا {"type":"rect","x":عدد,"y":عدد,"w":عدد,"h":عدد,"fill":"#RRGGBB","stroke":"#RRGGBB","strokeWidth":عدد}',
+        'یا {"type":"ellipse","cx":عدد,"cy":عدد,"rx":عدد,"ry":عدد,"fill":"#RRGGBB","stroke":"#RRGGBB","strokeWidth":عدد}',
+        'یا {"type":"polygon","points":[[x,y],[x,y],[x,y]],"fill":"#RRGGBB","stroke":"#RRGGBB","strokeWidth":عدد}',
+        "رنگ‌ها hex باشند؛ ترکیبی از خطوط و اشکال هندسی بساز؛ جزئیات ساده، رنگی و قابل تشخیص؛ اجزای اصلی داخل کادر؛ متن داخل تصویر نساز؛ هیچ کد اجرایی برنگردان."
+      ].join("\\n")
+    });
+    const raw = result.text.trim().replace(/^\x60\x60\x60(?:json)?\\s*/i, "").replace(/\\s*\x60\x60\x60$/, "");
+    let parsed: any;
+    try { parsed = JSON.parse(raw); } catch { throw new Error("مدل نتوانست نقشهٔ نقاشی معتبر بسازد؛ دوباره امتحان کن."); }
+    if (!parsed || !Array.isArray(parsed.shapes)) throw new Error("ساختار نقاشی معتبر نیست.");
+    const colorOk = (v: unknown) => typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v);
+    const numOk = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= -100 && v <= 1200;
+    const shapes = parsed.shapes.slice(0, 45).filter((shape: any) => {
+      if (!shape || !["line","rect","ellipse","polygon"].includes(shape.type)) return false;
+      if (shape.type === "line") return ["x1","y1","x2","y2","strokeWidth"].every(k => numOk(shape[k])) && colorOk(shape.color);
+      if (shape.type === "rect") return ["x","y","w","h","strokeWidth"].every(k => numOk(shape[k])) && colorOk(shape.fill) && colorOk(shape.stroke);
+      if (shape.type === "ellipse") return ["cx","cy","rx","ry","strokeWidth"].every(k => numOk(shape[k])) && colorOk(shape.fill) && colorOk(shape.stroke);
+      return Array.isArray(shape.points) && shape.points.length >= 3 && shape.points.length <= 20 && shape.points.every((p: any) => Array.isArray(p) && p.length === 2 && numOk(p[0]) && numOk(p[1])) && colorOk(shape.fill) && colorOk(shape.stroke);
+    });
+    return { background: colorOk(parsed.background) ? parsed.background : "#ffffff", shapes };
+  }
 
   @callable({ streaming: true })
   async chat(stream: StreamingResponse, rawMessage: string) {
