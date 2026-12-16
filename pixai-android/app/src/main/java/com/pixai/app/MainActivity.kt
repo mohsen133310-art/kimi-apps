@@ -35,7 +35,6 @@ import java.net.URL
 import java.io.ByteArrayOutputStream
 import java.util.UUID
 import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
 class MainActivity : Activity() {
@@ -43,7 +42,6 @@ class MainActivity : Activity() {
     private val page = Color.rgb(248, 247, 252)
     private val defaultApiBase = "https://pixai-pix1.mkwrwsha83.workers.dev"
     private val executor = Executors.newSingleThreadExecutor()
-    private val statusPoller: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     private val history = mutableListOf<Pair<String, String>>()
     private val savedChats = mutableListOf<JSONObject>()
     private var currentChatId = ""
@@ -197,10 +195,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(5), 0, dp(5))
         }
         val maxBubbleWidth = (resources.displayMetrics.widthPixels * 0.84f).toInt()
-        if (role == "assistant" && text.trimStart().startsWith("/copy")) {
-            val copiedText = text.trimStart().removePrefix("/copy").trimStart()
-            addCopyCard(row, copiedText, maxBubbleWidth, "متن قابل کپی")
-        } else if (role == "assistant") {
+        if (role == "assistant") {
             val trimmed = text.trim()
             val jsonCard = if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
                 try {
@@ -241,6 +236,7 @@ class MainActivity : Activity() {
             background = rounded(if (isUser) purple else Color.WHITE, dp(18))
             this.maxWidth = maxWidth
             setLineSpacing(dp(3).toFloat(), 1f)
+            setTextIsSelectable(true)
         }
         row.addView(bubble)
     }
@@ -316,17 +312,6 @@ class MainActivity : Activity() {
         val snapshot = history.takeLast(20).toList()
         val imageSnapshot = selectedImageDataUrl
         selectedImageDataUrl = null
-        val statusTask = statusPoller.scheduleAtFixedRate({
-            try {
-                val statusConnection = URL("$apiBase/api/mobile/status?session=$sessionId").openConnection() as HttpURLConnection
-                statusConnection.connectTimeout = 5000
-                statusConnection.readTimeout = 5000
-                val statusJson = JSONObject(statusConnection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
-                val activity = statusJson.optString("activity", "")
-                if (activity.isNotBlank()) runOnUiThread { if (waiting.parent != null) waiting.text = activity }
-                statusConnection.disconnect()
-            } catch (_: Exception) { }
-        }, 0, 1200, TimeUnit.MILLISECONDS)
         executor.execute {
             var reply = ""
             var error: String? = null
@@ -334,7 +319,7 @@ class MainActivity : Activity() {
                 val connection = (URL("$apiBase/api/mobile/chat?session=$sessionId").openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 20000
-                    readTimeout = 60000
+                    readTimeout = 120000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 }
@@ -353,15 +338,23 @@ class MainActivity : Activity() {
                 if (imageSnapshot != null) bodyObject.put("imageDataUrl", imageSnapshot)
                 val body = bodyObject.toString()
                 connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-                runOnUiThread { waiting.text = "درخواست ارسال شد؛ در انتظار پاسخ ${modelTitle()}…" }
+                runOnUiThread { waiting.text = "درخواست ارسال شد؛ ${modelTitle()} در حال پاسخ‌گویی است…" }
                 val status = connection.responseCode
-                runOnUiThread { waiting.text = "پاسخ دریافت شد؛ در حال آماده‌سازی نمایش…" }
                 val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-                val response = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                val json = JSONObject(response)
-                if (status !in 200..299) error = json.optString("error", "خطای سرور ($status)")
-                else {
-                    reply = json.optString("reply", "")
+                val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                runOnUiThread { waiting.text = "پاسخ دریافت شد؛ در حال نمایش…" }
+                val json = try { JSONObject(response) } catch (_: Exception) {
+                    throw IllegalStateException(if (response.isBlank()) "سرور پاسخ خالی فرستاد." else "پاسخ سرور قابل‌خواندن نیست: ${response.take(180)}")
+                }
+                if (status !in 200..299) {
+                    error = json.optString("error").takeIf { it.isNotBlank() } ?: "خطای سرور ($status)"
+                } else {
+                    reply = json.optString("reply", "").takeIf { it.isNotBlank() }
+                        ?: json.optString("output", "").takeIf { it.isNotBlank() }
+                        ?: json.optString("message", "").takeIf { it.isNotBlank() }
+                        ?: ""
+                    if (reply.isBlank()) error = json.optString("error").takeIf { it.isNotBlank() }
+                        ?: "سرور پاسخ متنی نفرستاد. دوباره تلاش کن."
                     val generated = json.optString("generatedImage", "")
                     val drawing = json.optJSONObject("drawing")
                     runOnUiThread {
@@ -375,7 +368,6 @@ class MainActivity : Activity() {
             }
 
             runOnUiThread {
-                statusTask.cancel(true)
                 messages.removeView(waiting)
                 send.isEnabled = true
                 if (error != null) {
@@ -490,18 +482,73 @@ class MainActivity : Activity() {
     }
 
     private fun showAppMenu() {
-        val options = arrayOf("گفتگوهای قبلی", "گفتگوی جدید", "تنظیمات PixAI")
-        AlertDialog.Builder(this).setTitle("منوی PixAI").setItems(options) { _, which ->
-            when (which) { 0 -> showChatHistory(); 1 -> startNewChat(); 2 -> showSettings() }
+        val options = arrayOf(
+            "＋  گفتگوی جدید",
+            "⌕  جست‌وجو در گفتگوها",
+            "◷  گفتگوهای قبلی",
+            "⌫  پاک‌کردن گفتگوی فعلی",
+            "⚙  تنظیمات و شخصی‌سازی",
+            "ⓘ  درباره PixAI"
+        )
+        AlertDialog.Builder(this).setTitle("PixAI").setItems(options) { _, which ->
+            when (which) {
+                0 -> startNewChat()
+                1 -> showSearchChats()
+                2 -> showChatHistory()
+                3 -> confirmClearCurrentChat()
+                4 -> showSettings()
+                5 -> AlertDialog.Builder(this).setTitle("درباره PixAI")
+                    .setMessage("دستیار هوشمند PixAI\\nمدل‌ها: PixAI-1 و PixAI-1-lite\\nگفتگوها روی همین گوشی ذخیره می‌شوند.")
+                    .setPositiveButton("باشه", null).show()
+            }
         }.setNegativeButton("بستن", null).show()
     }
 
-    private fun showChatHistory() {
+    private fun showSearchChats() {
+        val searchField = EditText(this).apply {
+            hint = "عنوان یا متن گفتگو را جست‌وجو کن"
+            setSingleLine(true)
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+        }
+        AlertDialog.Builder(this).setTitle("جست‌وجوی گفتگوها").setView(searchField)
+            .setNegativeButton("انصراف", null)
+            .setPositiveButton("جست‌وجو") { _, _ -> showChatHistory(searchField.text.toString().trim()) }
+            .show()
+    }
+
+    private fun showChatHistory(filter: String = "") {
         saveCurrentChat()
-        val chats = savedChats.sortedByDescending { it.optLong("updatedAt") }
-        if (chats.isEmpty()) { Toast.makeText(this, "هنوز گفتگوی ذخیره‌شده‌ای نداری.", Toast.LENGTH_SHORT).show(); return }
+        val query = filter.trim()
+        val chats = savedChats.sortedByDescending { it.optLong("updatedAt") }.filter { chat ->
+            if (query.isBlank()) true else {
+                val title = chat.optString("title", "")
+                val body = chat.optJSONArray("messages")?.toString() ?: ""
+                title.contains(query, true) || body.contains(query, true)
+            }
+        }
+        if (chats.isEmpty()) {
+            Toast.makeText(this, if (query.isBlank()) "هنوز گفتگوی ذخیره‌شده‌ای نداری." else "گفتگویی پیدا نشد.", Toast.LENGTH_SHORT).show()
+            return
+        }
         val labels = chats.map { it.optString("title", "گفتگوی بدون نام") }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("گفتگوهای قبلی").setItems(labels) { _, which -> restoreChatContent(chats[which]) }.setNegativeButton("بستن", null).show()
+        AlertDialog.Builder(this).setTitle(if (query.isBlank()) "گفتگوهای قبلی" else "نتایج جست‌وجو")
+            .setItems(labels) { _, which -> restoreChatContent(chats[which]) }
+            .setNegativeButton("بستن", null).show()
+    }
+
+    private fun confirmClearCurrentChat() {
+        AlertDialog.Builder(this).setTitle("پاک‌کردن گفتگو")
+            .setMessage("پیام‌های این گفت‌وگو پاک شوند؟")
+            .setNegativeButton("انصراف", null)
+            .setPositiveButton("پاک کن") { _, _ ->
+                history.clear()
+                messages.removeAllViews()
+                savedChats.removeAll { it.optString("id") == currentChatId }
+                val array = JSONArray()
+                savedChats.forEach { array.put(it) }
+                getPreferences(MODE_PRIVATE).edit().putString("saved_chats", array.toString()).apply()
+                addMessage("assistant", "گفتگو پاک شد. از چه چیزی شروع کنیم؟")
+            }.show()
     }
 
     private fun startNewChat() {
@@ -549,7 +596,6 @@ class MainActivity : Activity() {
     }
     override fun onDestroy() {
         executor.shutdown()
-        statusPoller.shutdownNow()
         super.onDestroy()
     }
 }
