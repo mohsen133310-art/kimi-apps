@@ -201,6 +201,18 @@ class MainActivity : Activity() {
             val copiedText = text.trimStart().removePrefix("/copy").trimStart()
             addCopyCard(row, copiedText, maxBubbleWidth, "متن قابل کپی")
         } else if (role == "assistant") {
+            val trimmed = text.trim()
+            val jsonCard = if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+                try {
+                    if (trimmed.startsWith("{")) JSONObject(trimmed).toString(2) else JSONArray(trimmed).toString(2)
+                } catch (_: Exception) { null }
+            } else null
+            if (jsonCard != null) {
+                addCopyCard(row, jsonCard, maxBubbleWidth, "JSON")
+                messages.addView(row)
+                scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+                return
+            }
             val codePattern = Regex("`{3}([A-Za-z0-9_+.-]*)\\s*\\n([\\s\\S]*?)`{3}")
             var cursor = 0
             for (match in codePattern.findAll(text)) {
