@@ -141,10 +141,23 @@ const imagePreviewImg = document.getElementById("imagePreviewImg");
 let selectedImage = null;
 let imageGenerationMode = false;
 const thinkingSelect = document.getElementById("thinkingMode");
+const thinkingSettings = document.getElementById("thinkingModeSettings");
+const savedThinkingMode = localStorage.getItem("pixai-thinking-mode") || "balanced";
 if (thinkingSelect) {
-  thinkingSelect.value = localStorage.getItem("pixai-thinking-mode") || "balanced";
-  thinkingSelect.addEventListener("change", () => localStorage.setItem("pixai-thinking-mode", thinkingSelect.value));
+  thinkingSelect.value = savedThinkingMode;
+  thinkingSelect.addEventListener("change", () => { localStorage.setItem("pixai-thinking-mode", thinkingSelect.value); if (thinkingSettings) thinkingSettings.value = thinkingSelect.value; });
 }
+if (thinkingSettings) {
+  thinkingSettings.value = savedThinkingMode;
+  thinkingSettings.addEventListener("change", () => { localStorage.setItem("pixai-thinking-mode", thinkingSettings.value); if (thinkingSelect) thinkingSelect.value = thinkingSettings.value; });
+}
+document.getElementById("clearMemory")?.addEventListener("click", async () => {
+  const output = addBubble("در حال پاک‌کردن یادداشت‌های حافظه…");
+  try {
+    await client.call("chat", ["حافظه را پاک کن", thinkingSelect?.value || "balanced"], { stream: { onChunk: chunk => { output.textContent = typeof chunk === "string" ? chunk : String(chunk?.content ?? chunk ?? ""); } } });
+    if (!output.textContent.trim()) output.textContent = "درخواست پاک‌کردن حافظه ارسال شد.";
+  } catch (error) { output.textContent = "پاک‌کردن حافظه ناموفق بود: " + (error?.message || String(error)); }
+});
 document.getElementById("attachImage")?.addEventListener("click", () => imageInput?.click());
 document.getElementById("makeImage")?.addEventListener("click", () => {
   imageGenerationMode = true;
