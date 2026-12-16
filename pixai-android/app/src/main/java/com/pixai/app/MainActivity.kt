@@ -171,7 +171,7 @@ class MainActivity : Activity() {
         history.add("user" to text)
         addMessage("user", text)
         val waiting = TextView(this).apply {
-            text = "PixAI در حال پاسخ‌گویی است…"
+            this.text = "PixAI در حال پاسخ‌گویی است…"
             textSize = 14f
             setTextColor(Color.GRAY)
             setPadding(dp(12), dp(10), dp(12), dp(10))
