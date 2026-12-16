@@ -277,11 +277,24 @@ class MainActivity : Activity() {
         send.isEnabled = false
 
         val snapshot = history.takeLast(20).toList()
+        val imageSnapshot = selectedImageDataUrl
+        selectedImageDataUrl = null
+        val statusTask = statusPoller.scheduleAtFixedRate({
+            try {
+                val statusConnection = URL("$apiBase/api/mobile/status?session=$sessionId").openConnection() as HttpURLConnection
+                statusConnection.connectTimeout = 5000
+                statusConnection.readTimeout = 5000
+                val statusJson = JSONObject(statusConnection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+                val activity = statusJson.optString("activity", "")
+                if (activity.isNotBlank()) runOnUiThread { if (waiting.parent != null) waiting.text = activity }
+                statusConnection.disconnect()
+            } catch (_: Exception) { }
+        }, 0, 1200, TimeUnit.MILLISECONDS)
         executor.execute {
             var reply = ""
             var error: String? = null
             try {
-                val connection = (URL("$apiBase/api/mobile/chat").openConnection() as HttpURLConnection).apply {
+                val connection = (URL("$apiBase/api/mobile/chat?session=$sessionId").openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 20000
                     readTimeout = 60000
@@ -292,10 +305,11 @@ class MainActivity : Activity() {
                 snapshot.forEach { (role, content) ->
                     items.put(JSONObject().put("role", role).put("content", content))
                 }
-                val body = JSONObject()
+                val bodyObject = JSONObject()
                     .put("messages", items)
                     .put("model", selectedModel)
-                    .toString()
+                if (imageSnapshot != null) bodyObject.put("imageDataUrl", imageSnapshot)
+                val body = bodyObject.toString()
                 connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                 runOnUiThread { waiting.text = "درخواست ارسال شد؛ در انتظار پاسخ ${modelTitle()}…" }
                 val status = connection.responseCode
@@ -304,13 +318,22 @@ class MainActivity : Activity() {
                 val response = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 val json = JSONObject(response)
                 if (status !in 200..299) error = json.optString("error", "خطای سرور ($status)")
-                else reply = json.optString("reply", "")
+                else {
+                    reply = json.optString("reply", "")
+                    val generated = json.optString("generatedImage", "")
+                    val drawing = json.optJSONObject("drawing")
+                    runOnUiThread {
+                        if (generated.isNotBlank() && generated != "null") addGeneratedImage(generated)
+                        if (drawing != null) addDrawing(drawing)
+                    }
+                }
                 connection.disconnect()
             } catch (e: Exception) {
                 error = e.message ?: "ارتباط برقرار نشد."
             }
 
             runOnUiThread {
+                statusTask.cancel(true)
                 messages.removeView(waiting)
                 send.isEnabled = true
                 if (error != null) {
@@ -320,6 +343,48 @@ class MainActivity : Activity() {
                     addMessage("assistant", reply.ifBlank { "پاسخی دریافت نشد." })
                 }
             }
+        }
+    }
+
+
+    private fun addGeneratedImage(encoded: String) {
+        try {
+            val bytes = Base64.decode(encoded, Base64.DEFAULT)
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return
+            val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.START; setPadding(0, dp(5), 0, dp(8)) }
+            val caption = TextView(this).apply { text = "تصویر ساخته‌شده توسط PixAI"; textSize = 13f; setTextColor(purple); setPadding(dp(8), dp(4), dp(8), dp(6)) }
+            val image = ImageView(this).apply { setImageBitmap(bitmap); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER; background = rounded(Color.WHITE, dp(16)); setPadding(dp(4), dp(4), dp(4), dp(4)) }
+            row.addView(caption)
+            row.addView(image, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(300)))
+            messages.addView(row)
+            scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+        } catch (_: Exception) { addMessage("assistant", "تصویر ساخته شد، اما نمایش آن ناموفق بود.") }
+    }
+
+    private fun addDrawing(scene: JSONObject) {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.START; setPadding(0, dp(5), 0, dp(8)) }
+        val caption = TextView(this).apply { text = "نقاشی دوبعدی PixAI"; textSize = 13f; setTextColor(purple); setPadding(dp(8), dp(4), dp(8), dp(6)) }
+        row.addView(caption)
+        row.addView(PixDrawingView(this, scene), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(230)))
+        messages.addView(row)
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 4102 || resultCode != RESULT_OK || data?.data == null) return
+        try {
+            val original = contentResolver.openInputStream(data.data!!)?.use { BitmapFactory.decodeStream(it) } ?: throw IllegalStateException("عکس خوانده نشد")
+            val ratio = minOf(1f, 1280f / maxOf(original.width, original.height))
+            val scaled = if (ratio < 1f) Bitmap.createScaledBitmap(original, (original.width * ratio).toInt(), (original.height * ratio).toInt(), true) else original
+            val output = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 78, output)
+            selectedImageDataUrl = "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+            Toast.makeText(this, "عکس پیوست شد؛ پیام را ارسال کن.", Toast.LENGTH_LONG).show()
+            if (scaled !== original) scaled.recycle()
+            original.recycle()
+        } catch (e: Exception) {
+            Toast.makeText(this, "خواندن عکس ناموفق بود: " + (e.message ?: ""), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -376,6 +441,48 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         executor.shutdown()
+        statusPoller.shutdownNow()
         super.onDestroy()
     }
+}
+
+
+private class PixDrawingView(context: Context, private val scene: JSONObject) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val shapes = scene.optJSONArray("shapes") ?: JSONArray()
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        canvas.drawColor(parseColor(scene.optString("background"), Color.WHITE))
+        val save = canvas.save()
+        canvas.scale(width / 1000f, height / 570f)
+        for (i in 0 until minOf(shapes.length(), 45)) {
+            val shape = shapes.optJSONObject(i) ?: continue
+            val type = shape.optString("type")
+            paint.strokeWidth = shape.optDouble("strokeWidth", 4.0).toFloat().coerceIn(1f, 24f)
+            when (type) {
+                "line" -> { paint.style = Paint.Style.STROKE; paint.color = parseColor(shape.optString("color"), Color.BLACK); canvas.drawLine(shape.optDouble("x1").toFloat(), shape.optDouble("y1").toFloat(), shape.optDouble("x2").toFloat(), shape.optDouble("y2").toFloat(), paint) }
+                "rect" -> {
+                    val l=shape.optDouble("x").toFloat(); val t=shape.optDouble("y").toFloat(); val r=(shape.optDouble("x")+shape.optDouble("w")).toFloat(); val b=(shape.optDouble("y")+shape.optDouble("h")).toFloat()
+                    paint.style=Paint.Style.FILL; paint.color=parseColor(shape.optString("fill"),Color.WHITE); canvas.drawRect(l,t,r,b,paint)
+                    paint.style=Paint.Style.STROKE; paint.color=parseColor(shape.optString("stroke"),Color.BLACK); canvas.drawRect(l,t,r,b,paint)
+                }
+                "ellipse" -> {
+                    val l=(shape.optDouble("cx")-shape.optDouble("rx")).toFloat(); val t=(shape.optDouble("cy")-shape.optDouble("ry")).toFloat(); val r=(shape.optDouble("cx")+shape.optDouble("rx")).toFloat(); val b=(shape.optDouble("cy")+shape.optDouble("ry")).toFloat()
+                    paint.style=Paint.Style.FILL; paint.color=parseColor(shape.optString("fill"),Color.WHITE); canvas.drawOval(l,t,r,b,paint)
+                    paint.style=Paint.Style.STROKE; paint.color=parseColor(shape.optString("stroke"),Color.BLACK); canvas.drawOval(l,t,r,b,paint)
+                }
+                "polygon" -> {
+                    val points=shape.optJSONArray("points") ?: continue
+                    if (points.length()<3) continue
+                    val path=Path()
+                    for (j in 0 until points.length()) { val p=points.optJSONArray(j) ?: continue; val x=p.optDouble(0).toFloat(); val y=p.optDouble(1).toFloat(); if(j==0) path.moveTo(x,y) else path.lineTo(x,y) }
+                    path.close()
+                    paint.style=Paint.Style.FILL; paint.color=parseColor(shape.optString("fill"),Color.WHITE); canvas.drawPath(path,paint)
+                    paint.style=Paint.Style.STROKE; paint.color=parseColor(shape.optString("stroke"),Color.BLACK); canvas.drawPath(path,paint)
+                }
+            }
+        }
+        canvas.restoreToCount(save)
+    }
+    private fun parseColor(value: String, fallback: Int): Int = try { Color.parseColor(value) } catch (_: Exception) { fallback }
 }
