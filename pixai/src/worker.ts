@@ -1,7 +1,8 @@
-import { Agent, callable, routeAgentRequest, type StreamingResponse } from "agents";
+import { Agent, callable, getAgentByName, routeAgentRequest, type StreamingResponse } from "agents";
 import { createBrowserTools } from "agents/browser/ai";
 import { createAI } from "agents/models/ai-sdk";
-import { generateText, stepCountIs, streamText } from "ai";
+import { generateText, stepCountIs, streamText, tool } from "ai";
+import { z } from "zod";
 import { getKnowledgeContext } from "./knowledge";
 
 type ChatMessage = {
@@ -11,6 +12,7 @@ type ChatMessage = {
 
 type PixState = {
   history: ChatMessage[];
+  activity?: string;
   profile: {
     name?: string;
     memories?: string[];
@@ -69,7 +71,8 @@ type Env = {
   AI: Ai;
   BROWSER: Fetcher;
   LOADER: WorkerLoader;
-  ASSETS: Fetcher;
+  ASSETS?: Fetcher;
+  PixAgent: DurableObjectNamespace;
 };
 
 const SYSTEM_PROMPT = `تو PixAI، دستیار فارسی‌زبان نسخه Pix-1 هستی.
@@ -97,6 +100,99 @@ const SYSTEM_PROMPT = `تو PixAI، دستیار فارسی‌زبان نسخه 
 
 export class PixAgent extends Agent<Env, PixState> {
   initialState: PixState = { history: [], profile: {} };
+  @callable()
+  async getMobileStatus() {
+    return { activity: this.state?.activity || "آماده" };
+  }
+
+  @callable()
+  async mobileChat(rawMessages: unknown, rawModel = "pixai-1", rawImage = "") {
+    const incoming = Array.isArray(rawMessages) ? rawMessages.slice(-20).map((item: any) => ({
+      role: item?.role === "assistant" ? "assistant" as const : "user" as const,
+      content: String(item?.content || "").slice(0, 3000)
+    })).filter((item: ChatMessage) => item.content.trim()) : [];
+    if (!incoming.length) throw new Error("پیام خالی است.");
+    const selectedModel = rawModel === "pixai-1-lite" ? "pixai-1-lite" : "pixai-1";
+    const reasoningEnabled = selectedModel === "pixai-1";
+    const profile = this.state?.profile || {};
+    const history = [...(this.state?.history || []), ...incoming].slice(-100);
+    let workingMessages: ChatMessage[] = [...incoming];
+
+    this.setState({ ...this.state, activity: "در حال فهم درخواست…" });
+    if (rawImage) {
+      this.setState({ ...this.state, activity: "در حال بررسی عکس با هوش مصنوعی…" });
+      const vision = await this.analyzeImage(String(rawImage), incoming[incoming.length - 1].content || "این عکس را بررسی کن.");
+      workingMessages[workingMessages.length - 1] = {
+        role: "user",
+        content: workingMessages[workingMessages.length - 1].content + "\n\n[نتیجهٔ بررسی تصویر]: " + vision.answer
+      };
+    }
+
+    const ai = createAI({ binding: this.env.AI });
+    const browserTools = createBrowserTools({ ctx: this.ctx, browser: this.env.BROWSER, loader: this.env.LOADER });
+    const appTools = {
+      pixai_generate_image: tool({
+        description: "وقتی کاربر می‌خواهد تصویر تولید شود، این ابزار را اجرا کن.",
+        inputSchema: z.object({ prompt: z.string().min(2).max(1200) }),
+        execute: async ({ prompt }) => {
+          this.setState({ ...this.state, activity: "در حال ساخت تصویر…" });
+          return await this.generateImage(prompt);
+        }
+      }),
+      pixai_draw_2d: tool({
+        description: "برای ساخت نقاشی دوبعدی ساده و برداری از این ابزار استفاده کن.",
+        inputSchema: z.object({ prompt: z.string().min(2).max(500) }),
+        execute: async ({ prompt }) => {
+          this.setState({ ...this.state, activity: "در حال طراحی نقاشی دوبعدی…" });
+          return await this.draw(prompt);
+        }
+      })
+    };
+    const system = SYSTEM_PROMPT +
+      "\nتو PixAI هستی؛ با همکاری ChatGPT و کوروش ساخته و پیکربندی شده‌ای و روی Cloudflare اجرا می‌شوی. مدل پایه GLM-4.7-Flash است و از صفر آموزش اختصاصی ندیده‌ای. اگر کاربر پرسید سازنده‌ات کیست، این موضوع را شفاف بگو." +
+      "\nاگر کاربر خواست متن قابل کپی بدهی، پاسخ را با /copy و متن در خط بعد شروع کن. کد را در بلوک Markdown سه‌تایی قرار بده." +
+      "\nخودت بر اساس درخواست تصمیم بگیر آیا از browser_execute برای جست‌وجوی واقعی وب، pixai_generate_image برای تولید تصویر، یا pixai_draw_2d برای نقاشی دوبعدی استفاده کنی." +
+      "\nمدل انتخاب‌شده: " + selectedModel +
+      "\nیادداشت‌های مورد تأیید کاربر: " + ((profile.memories || []).join(" | ") || "یادداشتی ثبت نشده است.");
+    try {
+      const result = await generateText({
+        model: ai("@cf/zai-org/glm-4.7-flash", {
+          reasoning_effort: reasoningEnabled ? "medium" : null,
+          chat_template_kwargs: { enable_thinking: reasoningEnabled }
+        }),
+        system,
+        messages: workingMessages,
+        tools: { ...browserTools, ...appTools },
+        stopWhen: stepCountIs(6),
+        maxOutputTokens: reasoningEnabled ? 1600 : 1000,
+        onStepFinish: async ({ toolCalls }) => {
+          if (toolCalls?.length) {
+            const names = toolCalls.map((item: any) => item.toolName);
+            const activity = names.some((n: string) => n.includes("browser")) ? "در حال جست‌وجو و بررسی وب…"
+              : names.includes("pixai_generate_image") ? "در حال ساخت تصویر…"
+              : names.includes("pixai_draw_2d") ? "در حال طراحی نقاشی…"
+              : "در حال اجرای ابزار هوش مصنوعی…";
+            this.setState({ ...this.state, activity });
+          }
+        }
+      });
+      const toolResults = (result.steps || []).flatMap((step: any) => step.toolResults || []);
+      let generatedImage: string | null = null;
+      let drawing: any = null;
+      for (const item of toolResults) {
+        const output: any = item.output ?? item.result;
+        if (item.toolName === "pixai_generate_image" && output?.image) generatedImage = output.image;
+        if (item.toolName === "pixai_draw_2d" && output?.shapes) drawing = output;
+      }
+      const answer = result.text || (generatedImage ? "تصویر آماده شد." : drawing ? "نقاشی آماده شد." : "پاسخی دریافت نشد.");
+      this.setState({ ...this.state, history: [...history, { role: "assistant", content: answer }].slice(-100), activity: "پاسخ آماده شد." });
+      return { reply: answer, generatedImage, drawing, model: selectedModel, baseModel: "@cf/zai-org/glm-4.7-flash" };
+    } catch (error) {
+      this.setState({ ...this.state, activity: "خطا در اجرای درخواست" });
+      throw error;
+    }
+  }
+
 
 
   @callable()
@@ -354,42 +450,29 @@ export { CodemodeRuntime } from "agents/browser";
 export default {
   async fetch(request: Request, env: Env) {
     const url = new URL(request.url);
-    if (url.pathname === "/api/mobile/chat") {
+    if (url.pathname.startsWith("/api/mobile/")) {
       const cors = {
         "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Methods": "POST, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type"
+        "Access-Control-Allow-Methods": "POST, OPTIONS, GET",
+        "Access-Control-Allow-Headers": "Content-Type",
+        "Cache-Control": "no-store"
       };
       if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-      if (request.method !== "POST") return Response.json({ error: "Method not allowed" }, { status: 405, headers: cors });
       try {
-        const body = await request.json() as { messages?: Array<{ role?: string; content?: string }>; model?: string };
-        const selectedModel = body.model === "pixai-1-lite" ? "pixai-1-lite" : "pixai-1";
-        const reasoningEnabled = selectedModel === "pixai-1";
-        const messages = Array.isArray(body.messages) ? body.messages.slice(-20).map((item) => ({
-          role: item?.role === "assistant" ? "assistant" : "user",
-          content: String(item?.content || "").slice(0, 3000)
-        })).filter((item) => item.content.trim()) : [];
-        if (!messages.length) return Response.json({ error: "پیام خالی است." }, { status: 400, headers: cors });
-        const result: any = await env.AI.run("@cf/zai-org/glm-4.7-flash", {
-          messages: [
-            { role: "system", content: SYSTEM_PROMPT + "\nتو PixAI هستی؛ یک دستیار فارسی‌زبان که با همکاری ChatGPT و کوروش ساخته و پیکربندی شده و روی سرور Cloudflare Workers اجرا می‌شود. اگر کاربر پرسید چه کسی تو را ساخته، همین را شفاف بگو و اضافه کن که مدل پایه‌ات GLM-4.7-Flash است و از صفر به‌صورت اختصاصی آموزش ندیده‌ای. اگر کاربر درخواست خروجی قابل کپی کرد، می‌توانی پاسخ را با /copy در ابتدای پاسخ و سپس متن موردنظر در خط بعد شروع کنی؛ اپ آن را به شکل متن قابل کپی نمایش می‌دهد. کدها را داخل بلوک Markdown سه‌تایی قرار بده تا اپ دکمهٔ کپی نشان دهد. در نسخهٔ اندروید اگر ابزار مرورگر در این مسیر در دسترس نیست، ادعای جست‌وجوی وب نکن. پاسخ را به فارسی و روشن ارائه کن. مدل انتخاب‌شده: " + selectedModel },
-            ...messages
-          ],
-          reasoning_effort: reasoningEnabled ? "medium" : null,
-          chat_template_kwargs: { enable_thinking: reasoningEnabled },
-          max_tokens: reasoningEnabled ? 1400 : 800,
-          temperature: 0.65
-        } as any);
-        const reply = typeof result?.response === "string" ? result.response
-          : typeof result?.result?.response === "string" ? result.result.response
-          : typeof result?.output_text === "string" ? result.output_text
-          : typeof result?.choices?.[0]?.message?.content === "string" ? result.choices[0].message.content
-          : typeof result?.result?.choices?.[0]?.message?.content === "string" ? result.result.choices[0].message.content
-          : typeof result?.result === "string" ? result.result
-          : typeof result?.output === "string" ? result.output : "";
-        if (!reply) return Response.json({ error: "مدل پاسخی برنگرداند." }, { status: 502, headers: cors });
-        return Response.json({ reply, model: selectedModel, baseModel: "@cf/zai-org/glm-4.7-flash" }, { headers: { ...cors, "Cache-Control": "no-store" } });
+        const sessionId = (url.searchParams.get("session") || "mobile-default").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80) || "mobile-default";
+        const agent = await getAgentByName(env.PixAgent, sessionId);
+        if (url.pathname === "/api/mobile/status" && request.method === "GET") {
+          return Response.json(await agent.getMobileStatus(), { headers: cors });
+        }
+        if (request.method !== "POST") return Response.json({ error: "Method not allowed" }, { status: 405, headers: cors });
+        const body = await request.json() as any;
+        if (url.pathname === "/api/mobile/chat") {
+          return Response.json(await agent.mobileChat(body.messages, body.model, body.imageDataUrl || ""), { headers: cors });
+        }
+        if (url.pathname === "/api/mobile/draw") return Response.json(await agent.draw(String(body.prompt || "")), { headers: cors });
+        if (url.pathname === "/api/mobile/analyze-image") return Response.json(await agent.analyzeImage(String(body.imageDataUrl || ""), String(body.prompt || "این عکس را توصیف کن.")), { headers: cors });
+        if (url.pathname === "/api/mobile/generate-image") return Response.json(await agent.generateImage(String(body.prompt || "")), { headers: cors });
+        return Response.json({ error: "مسیر API پیدا نشد." }, { status: 404, headers: cors });
       } catch (error) {
         const message = error instanceof Error ? error.message : "خطای ناشناخته";
         return Response.json({ error: "خطا در اجرای PixAI: " + message }, { status: 502, headers: cors });
@@ -397,6 +480,7 @@ export default {
     }
     const agentResponse = await routeAgentRequest(request, env);
     if (agentResponse) return agentResponse;
-    return env.ASSETS.fetch(request);
+    if (env.ASSETS) return env.ASSETS.fetch(request);
+    return new Response("PixAI API is online.", { status: 200 });
   }
 };
