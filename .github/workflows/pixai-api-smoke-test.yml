@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - ".github/workflows/pixai-api-smoke-test.yml"
+      - "pixai/src/worker.ts"
   workflow_dispatch:
 
 permissions:
