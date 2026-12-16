@@ -11,7 +11,43 @@ type ChatMessage = {
 
 type PixState = {
   history: ChatMessage[];
+  profile: {
+    name?: string;
+  };
 };
+
+function cleanName(value: string): string {
+  return value
+    .replace(/[،,.!?؟؛:]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 40);
+}
+
+function extractUserName(message: string): string | null {
+  const patterns = [
+    /(?:اسمم|نامم)\s+(.+?)(?:\s*(?:هستم|هست|است|می‌باشد)|ه)(?:\s|$|[،,.!?؟؛])/u,
+    /اسم\s+من\s+(.+?)(?:\s*(?:هستم|هست|است|می‌باشد)|ه)(?:\s|$|[،,.!?؟؛])/u,
+    /من\s+([آ-یA-Za-z][آ-یA-Za-z‌ -]{1,30}?)\s+هستم/u,
+    /(?:اسمم|نامم|اسم من)\s+([آ-یA-Za-z][آ-یA-Za-z‌ -]{1,30})$/u
+  ];
+  for (const pattern of patterns) {
+    const match = message.match(pattern);
+    if (!match?.[1]) continue;
+    const candidate = cleanName(match[1]);
+    if (
+      candidate.length >= 2 &&
+      candidate.length <= 40 &&
+      /^[آ-یA-Za-z‌ -]+$/u.test(candidate) &&
+      !/^(?:این|اون|او|تو|شما|من)$/u.test(candidate)
+    ) return candidate;
+  }
+  return null;
+}
+
+function asksToForgetName(message: string): boolean {
+  return /(?:اسمم|نامم|اسم من).{0,18}(?:فراموش کن|پاک کن|حذف کن)|(?:فراموش کن|پاک کن|حذف کن).{0,18}(?:اسمم|نامم|اسم من)/u.test(message);
+}
 
 type Env = {
   AI: Ai;
@@ -44,7 +80,7 @@ const SYSTEM_PROMPT = `تو PixAI، دستیار فارسی‌زبان نسخه 
 `;
 
 export class PixAgent extends Agent<Env, PixState> {
-  initialState: PixState = { history: [] };
+  initialState: PixState = { history: [], profile: {} };
 
   @callable({ streaming: true })
   async chat(stream: StreamingResponse, rawMessage: string) {
@@ -60,6 +96,21 @@ export class PixAgent extends Agent<Env, PixState> {
       return;
     }
 
+    const profile = this.state?.profile || {};
+
+    if (asksToForgetName(message)) {
+      this.setState({ ...this.state, profile: { ...profile, name: undefined } });
+      stream.send("باشه؛ نام ذخیره‌شده‌ات را از حافظهٔ PixAI در این مرورگر پاک کردم.");
+      stream.end();
+      return;
+    }
+
+    const rememberedName = extractUserName(message);
+    if (rememberedName) {
+      this.setState({ ...this.state, profile: { ...profile, name: rememberedName } });
+    }
+
+    const currentProfile = this.state?.profile || profile;
     const history = [
       ...(this.state?.history || []),
       { role: "user" as const, content: message }
@@ -75,7 +126,7 @@ export class PixAgent extends Agent<Env, PixState> {
 
       const result = streamText({
         model: ai("@cf/zai-org/glm-4.7-flash"),
-        system: `${SYSTEM_PROMPT}\n\nراهنمای مرتبط از ۵۰ کارت دانشی PixAI (این‌ها پاسخ آماده برای کپی نیستند؛ از آن‌ها برای ساخت پاسخ متناسب با سؤال استفاده کن):\n${getKnowledgeContext(message) || "کارت مستقیمی پیدا نشد؛ با دانش عمومی خودت پاسخ بده و در صورت نیاز سؤال روشن‌کننده بپرس."}`,
+        system: `${SYSTEM_PROMPT}\n\nحافظهٔ شخصی این کاربر در همین مرورگر:\n${currentProfile.name ? `نامی که خود کاربر برای خطاب شدن گفته: ${currentProfile.name}. اگر طبیعی بود از همین نام استفاده کن؛ نام را با کاربران دیگر به اشتراک نگذار.` : "هنوز نامی برای این کاربر ذخیره نشده است. فقط اگر خودش صریحاً نامش را گفت، آن را ذخیره کن."}\nکاربر می‌تواند با گفتن «اسمم را فراموش کن» نام ذخیره‌شده را پاک کند.\n\nراهنمای مرتبط از ۵۰ کارت دانشی PixAI (این‌ها پاسخ آماده برای کپی نیستند؛ از آن‌ها برای ساخت پاسخ متناسب با سؤال استفاده کن):\n${getKnowledgeContext(message) || "کارت مستقیمی پیدا نشد؛ با دانش عمومی خودت پاسخ بده و در صورت نیاز سؤال روشن‌کننده بپرس."}`,
         messages: history,
         tools: browserTools,
         stopWhen: stepCountIs(6),
