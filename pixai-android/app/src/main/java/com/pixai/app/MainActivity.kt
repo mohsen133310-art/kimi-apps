@@ -451,37 +451,102 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun showSettings() {
-        val field = EditText(this).apply {
-            hint = "https://نام-ورکر.نام-حساب.workers.dev"
-            setText(apiBase)
-            setSingleLine(true)
-            textSize = 14f
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-        }
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(8), dp(22), 0)
-            addView(field)
-            addView(TextView(this@MainActivity).apply {
-                text = "نشانی Worker باید دامنهٔ واقعی PixAI باشد و با / تمام نشود."
-                textSize = 12f
-                setTextColor(Color.GRAY)
-                setPadding(0, dp(8), 0, 0)
-            })
-        }
-        AlertDialog.Builder(this)
-            .setTitle("اتصال به هوش مصنوعی")
-            .setView(container)
-            .setNegativeButton("انصراف", null)
-            .setPositiveButton("ذخیره") { _, _ ->
-                apiBase = ApiEndpoint.normalize(field.text.toString())
-                getPreferences(MODE_PRIVATE).edit().putString("api_base", apiBase).apply()
-                Toast.makeText(this, if (apiBase.isBlank()) "نشانی پاک شد." else "نشانی ذخیره شد.", Toast.LENGTH_SHORT).show()
-            }
-            .show()
+    private fun loadSavedChats() {
+        savedChats.clear()
+        try {
+            val raw = getPreferences(MODE_PRIVATE).getString("saved_chats", "[]") ?: "[]"
+            val array = JSONArray(raw)
+            for (i in 0 until array.length()) array.optJSONObject(i)?.let { savedChats.add(it) }
+        } catch (_: Exception) { }
+        currentChatId = getPreferences(MODE_PRIVATE).getString("current_chat_id", "") ?: ""
+        if (currentChatId.isBlank() || savedChats.none { it.optString("id") == currentChatId }) currentChatId = UUID.randomUUID().toString()
     }
 
+    private fun saveCurrentChat() {
+        if (history.isEmpty()) return
+        var chat = savedChats.firstOrNull { it.optString("id") == currentChatId }
+        if (chat == null) { chat = JSONObject().put("id", currentChatId); savedChats.add(0, chat) }
+        val items = JSONArray()
+        history.forEach { (role, content) -> items.put(JSONObject().put("role", role).put("content", content)) }
+        val title = history.firstOrNull { it.first == "user" }?.second ?: "گفتگوی تازه"
+        chat.put("title", title.replace("\n", " ").take(34)).put("messages", items).put("updatedAt", System.currentTimeMillis())
+        val ordered = savedChats.sortedByDescending { it.optLong("updatedAt") }.take(30)
+        savedChats.clear(); savedChats.addAll(ordered)
+        val array = JSONArray(); savedChats.forEach { array.put(it) }
+        getPreferences(MODE_PRIVATE).edit().putString("saved_chats", array.toString()).putString("current_chat_id", currentChatId).apply()
+    }
+
+    private fun restoreChatContent(chat: JSONObject) {
+        history.clear(); messages.removeAllViews()
+        currentChatId = chat.optString("id", UUID.randomUUID().toString())
+        val items = chat.optJSONArray("messages") ?: JSONArray()
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            val role = item.optString("role", "user"); val content = item.optString("content", "")
+            if (content.isNotBlank()) { history.add(role to content); addMessage(role, content) }
+        }
+        if (history.isEmpty()) addMessage("assistant", "این گفت‌وگو هنوز پیامی ندارد.")
+        getPreferences(MODE_PRIVATE).edit().putString("current_chat_id", currentChatId).apply()
+    }
+
+    private fun showAppMenu() {
+        val options = arrayOf("گفتگوهای قبلی", "گفتگوی جدید", "تنظیمات PixAI")
+        AlertDialog.Builder(this).setTitle("منوی PixAI").setItems(options) { _, which ->
+            when (which) { 0 -> showChatHistory(); 1 -> startNewChat(); 2 -> showSettings() }
+        }.setNegativeButton("بستن", null).show()
+    }
+
+    private fun showChatHistory() {
+        saveCurrentChat()
+        val chats = savedChats.sortedByDescending { it.optLong("updatedAt") }
+        if (chats.isEmpty()) { Toast.makeText(this, "هنوز گفتگوی ذخیره‌شده‌ای نداری.", Toast.LENGTH_SHORT).show(); return }
+        val labels = chats.map { it.optString("title", "گفتگوی بدون نام") }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("گفتگوهای قبلی").setItems(labels) { _, which -> restoreChatContent(chats[which]) }.setNegativeButton("بستن", null).show()
+    }
+
+    private fun startNewChat() {
+        saveCurrentChat(); currentChatId = UUID.randomUUID().toString(); history.clear(); messages.removeAllViews()
+        addMessage("assistant", "گفتگوی تازه شروع شد. چه کاری انجام بدهم؟")
+        getPreferences(MODE_PRIVATE).edit().putString("current_chat_id", currentChatId).apply()
+    }
+
+    private fun showSettings() {
+        val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(6), dp(20), 0) }
+        fun field(hintText: String, value: String, multiline: Boolean = false): EditText = EditText(this).apply {
+            hint = hintText; setText(value); textSize = 14f; setPadding(dp(12), dp(8), dp(12), dp(8))
+            if (multiline) { minLines = 2; maxLines = 4; gravity = Gravity.TOP } else setSingleLine(true)
+        }
+        fun addLabeled(labelText: String, edit: EditText) {
+            container.addView(TextView(this).apply { text = labelText; textSize = 12f; setTextColor(purple); setPadding(0, dp(8), 0, dp(2)) })
+            container.addView(edit)
+        }
+        val apiField = field("نشانی Worker", apiBase)
+        val nicknameField = field("مثلاً کوروش", nickname)
+        val memoryField = field("چیزهایی که PixAI اجازه دارد به خاطر بسپارد", personalMemory, true)
+        val personalField = field("سبک پاسخ، زبان و ترجیحاتت", personalization, true)
+        addLabeled("نشانی اتصال", apiField)
+        addLabeled("دوست داری PixAI تو را چه صدا کند؟", nicknameField)
+        addLabeled("حافظهٔ شخصی (روی همین گوشی ذخیره می‌شود)", memoryField)
+        addLabeled("شخصی‌سازی پاسخ‌ها", personalField)
+        container.addView(TextView(this).apply { text = "میزان تفکر PixAI-1"; textSize = 12f; setTextColor(purple); setPadding(0, dp(10), 0, dp(3)) })
+        val options = arrayOf("خاموش", "کم", "متوسط", "زیاد")
+        val values = arrayOf("off", "low", "medium", "high")
+        val spinner = Spinner(this).apply { adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, options); setSelection(values.indexOf(reasoningLevel).coerceAtLeast(0)) }
+        container.addView(spinner)
+        val settingsScroll = ScrollView(this).apply { addView(container) }
+        AlertDialog.Builder(this).setTitle("تنظیمات PixAI").setView(settingsScroll).setNegativeButton("انصراف", null)
+            .setPositiveButton("ذخیره") { _, _ ->
+                apiBase = ApiEndpoint.normalize(apiField.text.toString())
+                nickname = nicknameField.text.toString().trim().take(40)
+                personalMemory = memoryField.text.toString().trim().take(1200)
+                personalization = personalField.text.toString().trim().take(600)
+                reasoningLevel = values[spinner.selectedItemPosition]
+                getPreferences(MODE_PRIVATE).edit().putString("api_base", apiBase).putString("nickname", nickname)
+                    .putString("personal_memory", personalMemory).putString("personalization", personalization)
+                    .putString("reasoning_level", reasoningLevel).apply()
+                Toast.makeText(this, "تنظیمات ذخیره شد.", Toast.LENGTH_SHORT).show()
+            }.show()
+    }
     override fun onDestroy() {
         executor.shutdown()
         statusPoller.shutdownNow()
