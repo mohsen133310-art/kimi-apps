@@ -15,7 +15,7 @@ jobs:
     steps:
       - name: Check Worker health
         run: curl --fail --silent --show-error https://pixai-pix1.mkwrwsha83.workers.dev/health
-      - name: Inspect both model responses
+      - name: Test both model profiles
         shell: bash
         run: |
           for model in pixai-1 pixai-1-lite; do
@@ -25,7 +25,11 @@ jobs:
               -X POST \
               -d "{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"فقط کلمه سلام را بنویس.\"}]}" \
               https://pixai-pix1.mkwrwsha83.workers.dev/api/mobile/chat)"
-            echo "HTTP $status"
             cat /tmp/pixai-response.json
             echo
+            if [ "$status" != "200" ]; then
+              echo "PixAI API returned HTTP $status"
+              exit 1
+            fi
+            node -e 'const fs=require("fs");const x=JSON.parse(fs.readFileSync("/tmp/pixai-response.json","utf8"));if(x.model!==process.argv[1]||!x.reply)process.exit(1);' "$model"
           done
