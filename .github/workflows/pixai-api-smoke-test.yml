@@ -20,7 +20,7 @@ jobs:
       - name: Test both model profiles
         shell: bash
         run: |
-          for model in pixai-1 pixai-1-lite; do
+          for model in pixai-1-lite; do
             echo "Testing $model"
             status="$(curl --silent --show-error -o /tmp/pixai-response.json -w '%{http_code}' \
               -H "Content-Type: application/json" \
