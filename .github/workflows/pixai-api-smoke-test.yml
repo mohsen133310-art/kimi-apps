@@ -5,6 +5,7 @@ on:
     paths:
       - ".github/workflows/pixai-api-smoke-test.yml"
       - "pixai/src/worker.ts"
+      - "pixai/src/mobile-worker.js"
   workflow_dispatch:
 
 permissions:
