@@ -147,6 +147,8 @@ export class PixAgent extends Agent<Env, PixState> {
     const result: any = await this.env.AI.run("@cf/meta/llama-3.2-11b-vision-instruct", { messages: [{ role: "user", content: prompt }], image: dataUrl, max_tokens: 900, temperature: 0.3 } as any);
     const answer = typeof result?.response === "string" ? result.response : typeof result?.result === "string" ? result.result : "";
     if (!answer) throw new Error("مدل بینایی پاسخ نداد. ممکن است لازم باشد مجوز استفاده از مدل Llama Vision را در Cloudflare بپذیری.");
+    const history = this.state?.history || [];
+    this.setState({ ...this.state, history: [...history, { role: "user", content: "[عکس فرستاده شد] " + prompt }, { role: "assistant", content: answer }].slice(-100) });
     return { answer };
   }
 
@@ -310,7 +312,7 @@ export class PixAgent extends Agent<Env, PixState> {
           "\nیادداشت‌های مورد تأیید کاربر: " + ((currentProfile.memories || []).join(" | ") || "یادداشتی ذخیره نشده است.") +
           "\nاگر کاربر گفت یادت باشه، نکتهٔ غیرحساس را ذخیره کن؛ با درخواست پاک‌کردن حافظه، یادداشت‌ها را پاک کن. رمزها و اطلاعات بانکی را ذخیره نکن." +
           "\n\nحالت پاسخ: " + (mode === "deep" ? "دقیق؛ فرض‌ها را بررسی کن و دلیل کوتاه بده، اما زنجیرهٔ فکر خصوصی را افشا نکن." : mode === "fast" ? "سریع و مستقیم." : "متعادل بین سرعت و دقت.") +
-          "\n\nراهنمای مرتبط از ۵۰ کارت دانشی PixAI: \n" + (getKnowledgeContext(message) || "با دانش عمومی پاسخ بده و در صورت نیاز سؤال روشن‌کننده بپرس."),,
+          "\n\nراهنمای مرتبط از ۵۰ کارت دانشی PixAI: \n" + (getKnowledgeContext(message) || "با دانش عمومی پاسخ بده و در صورت نیاز سؤال روشن‌کننده بپرس."),
         messages: effectiveHistory,
         tools: browserTools,
         stopWhen: stepCountIs(6),
