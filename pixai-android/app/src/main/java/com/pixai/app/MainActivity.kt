@@ -30,12 +30,15 @@ class MainActivity : Activity() {
     private lateinit var input: EditText
     private lateinit var send: Button
     private var apiBase = ""
+    private var selectedModel = "pixai-1"
+    private lateinit var modelSelector: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         apiBase = getPreferences(MODE_PRIVATE).getString("api_base", "") ?: ""
+        selectedModel = getPreferences(MODE_PRIVATE).getString("selected_model", "pixai-1") ?: "pixai-1"
         buildUi()
-        addMessage("assistant", "سلام! من PixAI هستم؛ نسخهٔ اندرویدی Pix-1. پیام خودت را بنویس تا شروع کنیم.")
+        addMessage("assistant", "سلام! من PixAI هستم. مدل فعال: ${modelTitle()}. پیام خودت را بنویس تا شروع کنیم.")
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -52,13 +55,17 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(8), 0, dp(12))
         }
-        val brand = TextView(this).apply {
-            text = "✦  PixAI"
-            textSize = 23f
+        modelSelector = TextView(this).apply {
+            text = "✦  ${modelTitle()}  ▾"
+            textSize = 20f
             setTextColor(Color.rgb(42, 35, 65))
             typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(8), dp(12), dp(8))
+            contentDescription = "انتخاب مدل هوش مصنوعی"
+            setOnClickListener { showModelPicker() }
         }
-        header.addView(brand, LinearLayout.LayoutParams(0, dp(52), 1f))
+        header.addView(modelSelector, LinearLayout.LayoutParams(0, dp(52), 1f))
         val settings = TextView(this).apply {
             text = "⚙"
             textSize = 25f
@@ -189,7 +196,10 @@ class MainActivity : Activity() {
                 snapshot.forEach { (role, content) ->
                     items.put(JSONObject().put("role", role).put("content", content))
                 }
-                val body = JSONObject().put("messages", items).toString()
+                val body = JSONObject()
+                    .put("messages", items)
+                    .put("model", selectedModel)
+                    .toString()
                 connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                 val status = connection.responseCode
                 val stream = if (status in 200..299) connection.inputStream else connection.errorStream
@@ -213,6 +223,26 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun modelTitle(): String =
+        if (selectedModel == "pixai-1-lite") "PixAI-1-lite" else "PixAI-1"
+
+    private fun showModelPicker() {
+        val choices = arrayOf(
+            "PixAI-1 — مدل استدلالی و محصول اول؛ برای کارهای پیچیده‌تر",
+            "PixAI-1-lite — بدون استدلال؛ سریع و مناسب استفادهٔ روزمره"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("انتخاب مدل")
+            .setItems(choices) { _, which ->
+                selectedModel = if (which == 1) "pixai-1-lite" else "pixai-1"
+                getPreferences(MODE_PRIVATE).edit().putString("selected_model", selectedModel).apply()
+                modelSelector.text = "✦  ${modelTitle()}  ▾"
+                Toast.makeText(this, "مدل ${modelTitle()} انتخاب شد.", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("بستن", null)
+            .show()
     }
 
     private fun showSettings() {
