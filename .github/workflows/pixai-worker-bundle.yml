@@ -1,0 +1,38 @@
+name: Build PixAI Worker Bundle
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "pixai/**"
+      - ".github/workflows/pixai-worker-bundle.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: pixai/package.json
+      - name: Install dependencies
+        run: npm install
+        working-directory: pixai
+      - name: Build static app
+        run: npm run build
+        working-directory: pixai
+      - name: Bundle Worker for Cloudflare API upload
+        run: npx wrangler deploy --dry-run --outdir=worker-bundle
+        working-directory: pixai
+      - name: Upload bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: pixai-worker-bundle
+          path: pixai/worker-bundle/
+          if-no-files-found: error
+          retention-days: 7
