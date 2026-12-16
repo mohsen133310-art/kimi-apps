@@ -135,53 +135,101 @@ function addBubble(text, who = "ai") {
   return item;
 }
 
+const imageInput = document.getElementById("imageInput");
+const imagePreview = document.getElementById("imagePreview");
+const imagePreviewImg = document.getElementById("imagePreviewImg");
+let selectedImage = null;
+let imageGenerationMode = false;
+const thinkingSelect = document.getElementById("thinkingMode");
+if (thinkingSelect) {
+  thinkingSelect.value = localStorage.getItem("pixai-thinking-mode") || "balanced";
+  thinkingSelect.addEventListener("change", () => localStorage.setItem("pixai-thinking-mode", thinkingSelect.value));
+}
+document.getElementById("attachImage")?.addEventListener("click", () => imageInput?.click());
+document.getElementById("makeImage")?.addEventListener("click", () => {
+  imageGenerationMode = true;
+  input.placeholder = "توضیح بده چه تصویری بسازم…";
+  input.focus();
+  addBubble("حالت ساخت تصویر فعال شد. توضیحت را بنویس و ارسال کن.");
+});
+imageInput?.addEventListener("change", () => {
+  const file = imageInput.files?.[0];
+  if (!file) return;
+  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) { addBubble("فقط PNG، JPG و WEBP پشتیبانی می‌شوند."); imageInput.value = ""; return; }
+  if (file.size > 3.5 * 1024 * 1024) { addBubble("حجم عکس باید کمتر از ۳.۵ مگابایت باشد."); imageInput.value = ""; return; }
+  selectedImage = file;
+  imagePreviewImg.src = URL.createObjectURL(file);
+  imagePreview.hidden = false;
+});
+document.getElementById("removeImage")?.addEventListener("click", () => {
+  selectedImage = null; imageInput.value = ""; imagePreviewImg.removeAttribute("src"); imagePreview.hidden = true;
+});
+function addGeneratedImage(base64) {
+  const item = document.createElement("div"); item.className = "msg ai image-result";
+  const img = document.createElement("img"); img.alt = "تصویر ساخته‌شده توسط PixAI"; img.src = "data:image/jpeg;base64," + base64;
+  const link = document.createElement("a"); link.textContent = "ذخیرهٔ تصویر"; link.href = img.src; link.download = "pixai-image.jpg";
+  item.append(img, link); messages.append(item); messages.scrollTop = messages.scrollHeight;
+}
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const text = input.value.trim();
-  if (!text) return;
-
+  const file = selectedImage;
+  if (!text && !file) return;
   input.value = "";
+  if (file) {
+    addBubble((text || "این عکس را بررسی کن.") + " 📷", "user");
+    const output = addBubble("PixAI داره عکس رو بررسی می‌کنه…");
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const result = await client.call("analyzeImage", [String(reader.result), text || "این عکس را توصیف کن و به نکات مهمش اشاره کن."]);
+        output.textContent = result?.answer || result?.result?.answer || result?.data?.answer || "مدل بینایی پاسخی برنگرداند.";
+      } catch (error) { output.textContent = "بررسی عکس ناموفق بود: " + (error?.message || String(error)); }
+      messages.scrollTop = messages.scrollHeight;
+    };
+    reader.onerror = () => { output.textContent = "خواندن فایل عکس ناموفق بود."; };
+    reader.readAsDataURL(file);
+    selectedImage = null; imageInput.value = ""; imagePreview.hidden = true; imagePreviewImg.removeAttribute("src");
+    return;
+  }
+  if (imageGenerationMode) {
+    imageGenerationMode = false; input.placeholder = "پیامت رو برای PixAI بنویس…";
+    addBubble("برای من تصویر بساز: " + text, "user");
+    const output = addBubble("PixAI داره تصویر رو می‌سازه…");
+    try {
+      const result = await client.call("generateImage", [text]);
+      const image = result?.image || result?.result?.image || result?.data?.image;
+      if (!image) throw new Error("تصویری از مدل دریافت نشد.");
+      output.remove(); addGeneratedImage(image);
+    } catch (error) { output.textContent = "ساخت تصویر ناموفق بود: " + (error?.message || String(error)); }
+    return;
+  }
   addBubble(text, "user");
-
   let drawingIntent = "chat";
   try {
     const classification = await client.call("classifyDrawingIntent", [text, Boolean(currentScene)]);
     drawingIntent = classification?.intent || classification?.result?.intent || classification?.data?.intent || "chat";
   } catch { drawingIntent = "chat"; }
-
   if (drawingIntent === "edit" || drawingIntent === "create") {
     document.querySelector('[data-tab="draw"]').click();
     document.getElementById("drawInput").value = text;
     if (typeof window.draw === "function") window.draw(text, drawingIntent);
     return;
   }
-
   const output = addBubble("PixAI داره فکر می‌کنه و اگر لازم باشه وب رو می‌گرده…");
   let receivedText = false;
-
+  const mode = thinkingSelect?.value || "balanced";
   try {
-    await client.call("chat", [text], {
+    await client.call("chat", [text, mode], {
       stream: {
         onChunk: (chunk) => {
-        if (!receivedText) {
-          output.textContent = "";
-          receivedText = true;
-        }
-        const value = typeof chunk === "string"
-          ? chunk
-          : (chunk && typeof chunk.content === "string" ? chunk.content : String(chunk ?? ""));
-        output.textContent += value;
-        messages.scrollTop = messages.scrollHeight;
-      },
-        onDone: () => {
-          if (!receivedText) output.textContent = "پاسخی دریافت نشد.";
+          if (!receivedText) { output.textContent = ""; receivedText = true; }
+          const value = typeof chunk === "string" ? chunk : (chunk && typeof chunk.content === "string" ? chunk.content : String(chunk ?? ""));
+          output.textContent += value; messages.scrollTop = messages.scrollHeight;
         },
-        onError: (error) => {
-          output.textContent = "ارتباط با PixAI با خطا روبه‌رو شد: " + String(error);
-        }
+        onDone: () => { if (!receivedText) output.textContent = "پاسخی دریافت نشد."; },
+        onError: (error) => { output.textContent = "ارتباط با PixAI با خطا روبه‌رو شد: " + String(error); }
       }
     });
-  } catch (error) {
-    output.textContent = "ارتباط با PixAI برقرار نشد. تنظیمات Worker را بررسی کن: " + (error?.message || String(error));
-  }
+  } catch (error) { output.textContent = "ارتباط با PixAI برقرار نشد: " + (error?.message || String(error)); }
 });
