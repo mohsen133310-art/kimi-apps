@@ -40,7 +40,8 @@ form.addEventListener("submit", async (event) => {
 
   try {
     await client.call("chat", [text], {
-      onChunk: (chunk) => {
+      stream: {
+        onChunk: (chunk) => {
         if (!receivedText) {
           output.textContent = "";
           receivedText = true;
@@ -51,11 +52,12 @@ form.addEventListener("submit", async (event) => {
         output.textContent += value;
         messages.scrollTop = messages.scrollHeight;
       },
-      onDone: () => {
-        if (!receivedText) output.textContent = "پاسخی دریافت نشد.";
-      },
-      onError: (error) => {
-        output.textContent = "ارتباط با PixAI با خطا روبه‌رو شد: " + String(error);
+        onDone: () => {
+          if (!receivedText) output.textContent = "پاسخی دریافت نشد.";
+        },
+        onError: (error) => {
+          output.textContent = "ارتباط با PixAI با خطا روبه‌رو شد: " + String(error);
+        }
       }
     });
   } catch (error) {
