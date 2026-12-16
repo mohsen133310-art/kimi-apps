@@ -23,6 +23,7 @@ import java.util.concurrent.Executors
 class MainActivity : Activity() {
     private val purple = Color.rgb(118, 85, 220)
     private val page = Color.rgb(248, 247, 252)
+    private val defaultApiBase = "https://pixai-pix1.mkwrwsha83.workers.dev"
     private val executor = Executors.newSingleThreadExecutor()
     private val history = mutableListOf<Pair<String, String>>()
     private lateinit var messages: LinearLayout
@@ -35,7 +36,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        apiBase = getPreferences(MODE_PRIVATE).getString("api_base", "") ?: ""
+        apiBase = getPreferences(MODE_PRIVATE).getString("api_base", null)?.takeIf { it.isNotBlank() } ?: defaultApiBase
         selectedModel = getPreferences(MODE_PRIVATE).getString("selected_model", "pixai-1") ?: "pixai-1"
         buildUi()
         addMessage("assistant", "سلام! من PixAI هستم. مدل فعال: ${modelTitle()}. پیام خودت را بنویس تا شروع کنیم.")
