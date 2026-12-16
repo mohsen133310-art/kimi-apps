@@ -240,7 +240,7 @@ export class PixAgent extends Agent<Env, PixState> {
   }
 
   @callable({ streaming: true })
-  async chat(stream: StreamingResponse, rawMessage: string, rawMode = "balanced") {
+  async chat(stream: StreamingResponse, rawMessage: string, rawMode = "balanced", rawModel = "pixai-1") {
     const message = String(rawMessage || "").trim();
     if (!message) {
       stream.send("پیامت خالیه؛ چیزی بنویس تا شروع کنیم.");
@@ -310,8 +310,13 @@ export class PixAgent extends Agent<Env, PixState> {
         loader: this.env.LOADER
       });
 
+      const selectedModel = rawModel === "pixai-1-lite" ? "pixai-1-lite" : "pixai-1";
+      const reasoningEnabled = selectedModel === "pixai-1";
       const result = streamText({
-        model: ai("@cf/zai-org/glm-4.7-flash"),
+        model: ai("@cf/zai-org/glm-4.7-flash", {
+          reasoning_effort: reasoningEnabled ? "medium" : null,
+          chat_template_kwargs: { enable_thinking: reasoningEnabled }
+        }),
         system: SYSTEM_PROMPT +
           "\n\nحافظهٔ شخصی این کاربر در همین مرورگر:\n" +
           (currentProfile.name ? "نام کاربر: " + currentProfile.name + ". " : "نامی ذخیره نشده است. ") +
@@ -358,7 +363,9 @@ export default {
       if (request.method === "OPTIONS") return new Response(null, { headers: cors });
       if (request.method !== "POST") return Response.json({ error: "Method not allowed" }, { status: 405, headers: cors });
       try {
-        const body = await request.json() as { messages?: Array<{ role?: string; content?: string }> };
+        const body = await request.json() as { messages?: Array<{ role?: string; content?: string }>; model?: string };
+        const selectedModel = body.model === "pixai-1-lite" ? "pixai-1-lite" : "pixai-1";
+        const reasoningEnabled = selectedModel === "pixai-1";
         const messages = Array.isArray(body.messages) ? body.messages.slice(-20).map((item) => ({
           role: item?.role === "assistant" ? "assistant" : "user",
           content: String(item?.content || "").slice(0, 3000)
@@ -366,15 +373,17 @@ export default {
         if (!messages.length) return Response.json({ error: "پیام خالی است." }, { status: 400, headers: cors });
         const result: any = await env.AI.run("@cf/zai-org/glm-4.7-flash", {
           messages: [
-            { role: "system", content: SYSTEM_PROMPT + "\nتو در نسخهٔ اندروید PixAI پاسخ را به فارسی و روشن ارائه کن. اگر ابزار مرورگر در این مسیر در دسترس نیست، ادعای جست‌وجوی وب نکن." },
+            { role: "system", content: SYSTEM_PROMPT + "\nتو در نسخهٔ اندروید PixAI پاسخ را به فارسی و روشن ارائه کن. اگر ابزار مرورگر در این مسیر در دسترس نیست، ادعای جست‌وجوی وب نکن. مدل انتخاب‌شده: " + selectedModel },
             ...messages
           ],
-          max_tokens: 1100,
+          reasoning_effort: reasoningEnabled ? "medium" : null,
+          chat_template_kwargs: { enable_thinking: reasoningEnabled },
+          max_tokens: reasoningEnabled ? 1400 : 800,
           temperature: 0.65
         } as any);
         const reply = typeof result?.response === "string" ? result.response : typeof result?.result?.response === "string" ? result.result.response : "";
         if (!reply) return Response.json({ error: "مدل پاسخی برنگرداند." }, { status: 502, headers: cors });
-        return Response.json({ reply, model: "@cf/zai-org/glm-4.7-flash" }, { headers: { ...cors, "Cache-Control": "no-store" } });
+        return Response.json({ reply, model: selectedModel, baseModel: "@cf/zai-org/glm-4.7-flash" }, { headers: { ...cors, "Cache-Control": "no-store" } });
       } catch (error) {
         const message = error instanceof Error ? error.message : "خطای ناشناخته";
         return Response.json({ error: "خطا در اجرای PixAI: " + message }, { status: 502, headers: cors });
