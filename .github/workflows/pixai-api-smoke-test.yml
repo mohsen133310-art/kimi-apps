@@ -35,3 +35,31 @@ jobs:
             fi
             node -e 'const fs=require("fs");const x=JSON.parse(fs.readFileSync("/tmp/pixai-response.json","utf8"));if(x.model!==process.argv[1]||!x.reply)process.exit(1);' "$model"
           done
+          echo "Testing browser tool"
+          status="$(curl --silent --show-error -o /tmp/pixai-web.json -w '%{http_code}' \
+            -H "Content-Type: application/json" \
+            -X POST \
+            -d '{"model":"pixai-1-lite","messages":[{"role":"user","content":"در وب جست‌وجو کن درباره Cloudflare Workers و یک منبع پیدا کن."}]}' \
+            "https://pixai-pix1.mkwrwsha83.workers.dev/api/mobile/chat?session=smoke-web")"
+          cat /tmp/pixai-web.json | head -c 700
+          echo
+          if [ "$status" != "200" ]; then echo "Browser tool failed with HTTP $status"; exit 1; fi
+          node -e 'const x=JSON.parse(require("fs").readFileSync("/tmp/pixai-web.json","utf8"));if(x.activity!=="web"||!x.reply)process.exit(1);'
+          echo "Testing image generation tool"
+          status="$(curl --silent --show-error -o /tmp/pixai-image.json -w '%{http_code}' \
+            -H "Content-Type: application/json" \
+            -X POST \
+            -d '{"model":"pixai-1-lite","messages":[{"role":"user","content":"یک تصویر کارتونی ساده از یک گربه بساز."}]}' \
+            "https://pixai-pix1.mkwrwsha83.workers.dev/api/mobile/chat?session=smoke-image")"
+          if [ "$status" != "200" ]; then cat /tmp/pixai-image.json; echo; echo "Image tool failed with HTTP $status"; exit 1; fi
+          node -e 'const x=JSON.parse(require("fs").readFileSync("/tmp/pixai-image.json","utf8"));if(!x.generatedImage||!x.reply)process.exit(1);'
+          echo "Image generation passed"
+          echo "Testing 2D drawing tool"
+          status="$(curl --silent --show-error -o /tmp/pixai-draw.json -w '%{http_code}' \
+            -H "Content-Type: application/json" \
+            -X POST \
+            -d '{"model":"pixai-1-lite","messages":[{"role":"user","content":"یک نقاشی دوبعدی ساده از یک خانه بکش."}]}' \
+            "https://pixai-pix1.mkwrwsha83.workers.dev/api/mobile/chat?session=smoke-draw")"
+          if [ "$status" != "200" ]; then cat /tmp/pixai-draw.json; echo; echo "Drawing tool failed with HTTP $status"; exit 1; fi
+          node -e 'const x=JSON.parse(require("fs").readFileSync("/tmp/pixai-draw.json","utf8"));if(!x.drawing||!Array.isArray(x.drawing.shapes)||!x.drawing.shapes.length)process.exit(1);'
+          echo "Drawing passed"
