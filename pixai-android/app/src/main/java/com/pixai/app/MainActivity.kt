@@ -290,6 +290,7 @@ class MainActivity : Activity() {
         input.setText("")
         history.add("user" to text)
         addMessage("user", text)
+        saveCurrentChat()
         val waiting = TextView(this).apply {
             this.text = "در حال ارسال درخواست به سرور PixAI…"
             textSize = 14f
@@ -332,6 +333,11 @@ class MainActivity : Activity() {
                 val bodyObject = JSONObject()
                     .put("messages", items)
                     .put("model", selectedModel)
+                    .put("preferences", JSONObject()
+                        .put("nickname", nickname)
+                        .put("personalization", personalization)
+                        .put("memory", personalMemory)
+                        .put("reasoningLevel", reasoningLevel))
                 if (imageSnapshot != null) bodyObject.put("imageDataUrl", imageSnapshot)
                 val body = bodyObject.toString()
                 connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
@@ -365,6 +371,7 @@ class MainActivity : Activity() {
                 } else {
                     history.add("assistant" to reply)
                     addMessage("assistant", reply.ifBlank { "پاسخی دریافت نشد." })
+                    saveCurrentChat()
                 }
             }
         }
