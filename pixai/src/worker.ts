@@ -125,7 +125,34 @@ export class PixAgent extends Agent<Env, PixState> {
   }
 
 
+  
   @callable()
+  async classifyDrawingIntent(rawPrompt: string, hasScene: boolean) {
+    const prompt = String(rawPrompt || "").trim().slice(0, 500);
+    if (!prompt) return { intent: "chat" };
+    const ai = createAI({ binding: this.env.AI });
+    const result = await generateText({
+      model: ai("@cf/zai-org/glm-4.7-flash"),
+      temperature: 0,
+      maxOutputTokens: 30,
+      prompt: [
+        "طبقه‌بند درخواست PixAI هستی. فقط یکی از این سه کلمه را خروجی بده: edit یا create یا chat.",
+        "edit یعنی کاربر می‌خواهد نقاشی فعلی را تغییر دهد، حذف کند، چیزی به آن اضافه کند، رنگ، اندازه، مکان، سبک یا جزئیاتش را عوض کند.",
+        "create یعنی کاربر می‌خواهد نقاشی تازه‌ای بسازد یا صریحاً از نو شروع کند.",
+        "chat یعنی درخواست دربارهٔ نقاشی نیست یا صرفاً سؤال/گفتگوی معمولی است.",
+        "آیا نقاشی فعلی وجود دارد؟ " + (hasScene ? "بله" : "خیر"),
+        "متن کاربر: " + prompt,
+        "اگر نقاشی فعلی وجود دارد و کاربر از «این»، «اون»، «تصویر»، «نقاشی» یا یک جزء آن حرف می‌زند، معمولاً edit را انتخاب کن.",
+        "اگر کاربر درخواست ساخت اثر تازه دارد، create را انتخاب کن. اگر پیام گفتگوی عادی است، chat."
+      ].join("\n")
+    });
+    const intent = result.text.trim().toLowerCase().match(/\b(edit|create|chat)\b/)?.[1];
+    if (intent === "edit" && hasScene) return { intent: "edit" };
+    if (intent === "create") return { intent: "create" };
+    return { intent: "chat" };
+  }
+
+@callable()
   async editDrawing(rawPrompt: string, rawScene: unknown) {
     const prompt = String(rawPrompt || "").trim().slice(0, 500);
     if (!prompt) throw new Error("دستور ویرایش خالی است.");
