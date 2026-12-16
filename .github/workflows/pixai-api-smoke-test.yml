@@ -1,0 +1,33 @@
+name: Test PixAI API Models
+
+on:
+  push:
+    paths:
+      - ".github/workflows/pixai-api-smoke-test.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Worker health
+        run: curl --fail --silent --show-error https://pixai-pix1.mkwrwsha83.workers.dev/health
+      - name: Test PixAI-1 reasoning profile
+        run: |
+          response="$(curl --fail --silent --show-error \
+            -H "Content-Type: application/json" \
+            -X POST \
+            -d '{"model":"pixai-1","messages":[{"role":"user","content":"فقط کلمه سلام را بنویس."}]}' \
+            https://pixai-pix1.mkwrwsha83.workers.dev/api/mobile/chat)"
+          echo "$response" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);if(x.model!=="pixai-1"||!x.reply)process.exit(1);console.log("PixAI-1 OK:",x.reply.slice(0,100))})'
+      - name: Test PixAI-1-lite profile
+        run: |
+          response="$(curl --fail --silent --show-error \
+            -H "Content-Type: application/json" \
+            -X POST \
+            -d '{"model":"pixai-1-lite","messages":[{"role":"user","content":"فقط کلمه سلام را بنویس."}]}' \
+            https://pixai-pix1.mkwrwsha83.workers.dev/api/mobile/chat)"
+          echo "$response" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);if(x.model!=="pixai-1-lite"||!x.reply)process.exit(1);console.log("PixAI-1-lite OK:",x.reply.slice(0,100))})'
