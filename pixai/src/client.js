@@ -4,9 +4,23 @@ const messages = document.getElementById("messages");
 const form = document.getElementById("chatForm");
 const input = document.getElementById("chatInput");
 
+// Each browser profile gets its own Agent instance so personal memories
+// never land in one shared conversation used by every visitor.
+const DEVICE_KEY = "pixai-device-id-v1";
+function getDeviceId() {
+  let id = localStorage.getItem(DEVICE_KEY);
+  if (!id) {
+    id = typeof crypto !== "undefined" && crypto.randomUUID
+      ? crypto.randomUUID()
+      : "device-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+    localStorage.setItem(DEVICE_KEY, id);
+  }
+  return id;
+}
+
 const client = new AgentClient({
   agent: "PixAgent",
-  name: "pixai-main",
+  name: getDeviceId(),
   host: window.location.host,
   onError: (error) => console.error("PixAI agent connection:", error)
 });
