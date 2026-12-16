@@ -33,8 +33,21 @@ function links(md){
  while((m=re.exec(md))&&out.length<4){try{const u=new URL(m[1]);if(!/google\.|bing\./i.test(u.hostname)){const v=u.origin+u.pathname+u.search;if(!out.includes(v))out.push(v);}}catch(_){}}
  return out;
 }
+function imageToBase64(value){
+ if(typeof value==="string")return value;
+ if(value&&typeof value.image==="string")return value.image;
+ if(value&&value.result&&typeof value.result.image==="string")return value.result.image;
+ let bytes=null;
+ if(value instanceof ArrayBuffer)bytes=new Uint8Array(value);
+ else if(ArrayBuffer.isView(value))bytes=new Uint8Array(value.buffer,value.byteOffset,value.byteLength);
+ else if(value&&value.image instanceof ArrayBuffer)bytes=new Uint8Array(value.image);
+ else if(value&&ArrayBuffer.isView(value.image))bytes=new Uint8Array(value.image.buffer,value.image.byteOffset,value.image.byteLength);
+ if(!bytes||!bytes.length)return null;
+ let binary="";for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,Math.min(i+0x8000,bytes.length)));
+ return btoa(binary);
+}
 function jsonObject(t){
- const s=String(t||"").trim().replace(/^json\s*/i,"");
+ const tick=String.fromCharCode(96);const s=String(t||"").split(tick).join("").trim().replace(/^json\s*/i,"");
  const a=s.indexOf("{"),b=s.lastIndexOf("}");
  if(a<0||b<=a)return null;try{return JSON.parse(s.slice(a,b+1));}catch(_){return null;}
 }
@@ -84,7 +97,8 @@ async function chat(req,env,cors){
  }
  if(route==="web"){
   statuses.set(sid,"در حال جست‌وجو در مرورگر Cloudflare…");
-  let md;try{md=await browserPage(env,"https://www.google.com/search?q="+encodeURIComponent(last.content));}catch(_){md=await browserPage(env,"https://www.bing.com/search?q="+encodeURIComponent(last.content));}
+  let md;try{md=await browserPage(env,"https://www.google.com/search?q="+encodeURIComponent(last.content));}catch(_){md="";}
+  if(!md||/(unusual traffic|automated queries|security check|captcha|not a robot|sorry\/index)/i.test(md)){md=await browserPage(env,"https://www.bing.com/search?q="+encodeURIComponent(last.content));}
   const urls=links(md),pages=[];
   for(const u of urls){statuses.set(sid,"در حال خواندن صفحه‌های وب…");try{pages.push({url:u,text:(await browserPage(env,u)).slice(0,4500)});}catch(_){}}
   const context="نتایج جست‌وجو:\n"+md.slice(0,4500)+"\n"+pages.map((p,i)=>"منبع "+(i+1)+": "+p.url+"\n"+p.text).join("\n\n");
@@ -93,7 +107,9 @@ async function chat(req,env,cors){
  }else if(route==="image"){
   statuses.set(sid,"در حال ساخت تصویر…");
   const img=await env.AI.run(IMAGE,{prompt:"Create a clear, high-quality, family-friendly illustration. "+last.content,steps:4});
-  generatedImage=img&&(img.image||(img.result&&img.result.image));if(!generatedImage)throw new Error("مدل تصویرساز تصویر برنگرداند.");reply="تصویر آماده شد.";
+  generatedImage=imageToBase64(img);
+  if(!generatedImage)throw new Error("مدل تصویرساز خروجی قابل‌نمایش برنگرداند؛ نوع خروجی: "+String(img&&typeof img)+".");
+  reply="تصویر آماده شد.";
  }else if(route==="draw"){
   statuses.set(sid,"در حال طراحی نقاشی دوبعدی…");
   const prompt=["Make a simple colorful 2D vector drawing. Return only valid JSON.","Request: "+last.content,'Schema: {"background":"#ffffff","shapes":[...]}',"Max 40 shapes, x 0..1000 y 0..570. Use only #RRGGBB colors, no text.","Line: {\"type\":\"line\",\"x1\":1,\"y1\":1,\"x2\":2,\"y2\":2,\"color\":\"#000000\",\"strokeWidth\":4}","Rect: {\"type\":\"rect\",\"x\":1,\"y\":1,\"w\":2,\"h\":2,\"fill\":\"#ffffff\",\"stroke\":\"#000000\",\"strokeWidth\":3}","Ellipse: {\"type\":\"ellipse\",\"cx\":1,\"cy\":1,\"rx\":2,\"ry\":2,\"fill\":\"#ffffff\",\"stroke\":\"#000000\",\"strokeWidth\":3}","Polygon: {\"type\":\"polygon\",\"points\":[[1,1],[2,2],[3,1]],\"fill\":\"#ffffff\",\"stroke\":\"#000000\",\"strokeWidth\":3}"].join("\n");
