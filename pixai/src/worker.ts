@@ -1,4 +1,4 @@
-import { Agent, callable, routeAgentRequest } from "agents";
+import { Agent, callable, routeAgentRequest, type StreamingResponse } from "agents";
 import { createBrowserTools } from "agents/browser/ai";
 import { createAI } from "agents/models/ai-sdk";
 import { stepCountIs, streamText } from "ai";
@@ -46,14 +46,16 @@ export class PixAgent extends Agent<Env, PixState> {
   initialState: PixState = { history: [] };
 
   @callable({ streaming: true })
-  async chat(stream: { write(chunk: string): Promise<void> }, rawMessage: string) {
+  async chat(stream: StreamingResponse, rawMessage: string) {
     const message = String(rawMessage || "").trim();
     if (!message) {
-      await stream.write("پیامت خالیه؛ چیزی بنویس تا شروع کنیم.");
+      stream.send("پیامت خالیه؛ چیزی بنویس تا شروع کنیم.");
+      stream.end();
       return;
     }
     if (message.length > 3000) {
-      await stream.write("پیام خیلی طولانیه. لطفاً کوتاه‌ترش کن.");
+      stream.send("پیام خیلی طولانیه. لطفاً کوتاه‌ترش کن.");
+      stream.end();
       return;
     }
 
@@ -83,7 +85,7 @@ export class PixAgent extends Agent<Env, PixState> {
       for await (const chunk of result.textStream) {
         if (!chunk) continue;
         answer += chunk;
-        await stream.write(chunk);
+        stream.send(chunk);
       }
 
       this.setState({
@@ -91,7 +93,7 @@ export class PixAgent extends Agent<Env, PixState> {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "خطای ناشناخته";
-      await stream.write("\n\nخطا در PixAI: " + message);
+      stream.send("\n\nخطا در PixAI: " + message);
     }
   }
 }
