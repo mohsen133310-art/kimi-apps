@@ -2,6 +2,7 @@ import { Agent, callable, routeAgentRequest, type StreamingResponse } from "agen
 import { createBrowserTools } from "agents/browser/ai";
 import { createAI } from "agents/models/ai-sdk";
 import { stepCountIs, streamText } from "ai";
+import { getKnowledgeContext } from "./knowledge";
 
 type ChatMessage = {
   role: "user" | "assistant";
@@ -74,7 +75,7 @@ export class PixAgent extends Agent<Env, PixState> {
 
       const result = streamText({
         model: ai("@cf/zai-org/glm-4.7-flash"),
-        system: SYSTEM_PROMPT,
+        system: `${SYSTEM_PROMPT}\n\nراهنمای مرتبط از ۵۰ کارت دانشی PixAI (این‌ها پاسخ آماده برای کپی نیستند؛ از آن‌ها برای ساخت پاسخ متناسب با سؤال استفاده کن):\n${getKnowledgeContext(message) || "کارت مستقیمی پیدا نشد؛ با دانش عمومی خودت پاسخ بده و در صورت نیاز سؤال روشن‌کننده بپرس."}`,
         messages: history,
         tools: browserTools,
         stopWhen: stepCountIs(6),
