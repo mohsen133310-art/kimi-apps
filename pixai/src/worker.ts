@@ -381,7 +381,7 @@ export default {
           max_tokens: reasoningEnabled ? 1400 : 800,
           temperature: 0.65
         } as any);
-        const reply = typeof result?.response === "string" ? result.response : typeof result?.result?.response === "string" ? result.result.response : "";
+        const reply = typeof result?.response === "string" ? result.response : typeof result?.result?.response === "string" ? result.result.response : typeof result?.result === "string" ? result.result : typeof result?.output === "string" ? result.output : "";
         if (!reply) return Response.json({ error: "مدل پاسخی برنگرداند." }, { status: 502, headers: cors });
         return Response.json({ reply, model: selectedModel, baseModel: "@cf/zai-org/glm-4.7-flash" }, { headers: { ...cors, "Cache-Control": "no-store" } });
       } catch (error) {
