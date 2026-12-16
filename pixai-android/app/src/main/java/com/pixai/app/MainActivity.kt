@@ -56,13 +56,13 @@ class MainActivity : Activity() {
     private lateinit var input: EditText
     private lateinit var send: Button
     private var apiBase = ""
-    private var selectedModel = "pixai-1"
+    private var selectedModel = "pixai-1-lite"
     private lateinit var modelSelector: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         apiBase = getPreferences(MODE_PRIVATE).getString("api_base", null)?.takeIf { it.isNotBlank() } ?: defaultApiBase
-        selectedModel = getPreferences(MODE_PRIVATE).getString("selected_model", "pixai-1") ?: "pixai-1"
+        selectedModel = getPreferences(MODE_PRIVATE).getString("selected_model", "pixai-1-lite") ?: "pixai-1"
         sessionId = getPreferences(MODE_PRIVATE).getString("session_id", null) ?: UUID.randomUUID().toString().also { getPreferences(MODE_PRIVATE).edit().putString("session_id", it).apply() }
         nickname = getPreferences(MODE_PRIVATE).getString("nickname", "") ?: ""
         personalization = getPreferences(MODE_PRIVATE).getString("personalization", "") ?: ""
