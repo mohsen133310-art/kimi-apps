@@ -27,9 +27,11 @@ const client = new AgentClient({
 
 const canvas = document.getElementById("canvas");
 const drawStatus = document.getElementById("drawStatus");
+let currentScene = null;
 
 function renderScene(scene) {
   if (!scene || !Array.isArray(scene.shapes)) throw new Error("نقشهٔ نقاشی قابل نمایش نیست.");
+  currentScene = scene;
   const ctx = canvas.getContext("2d");
   const sx = canvas.width / 1000;
   const sy = canvas.height / 570;
@@ -71,6 +73,34 @@ function renderScene(scene) {
       ctx.stroke();
     }
   }
+}
+
+
+window.editDrawing = async (prompt) => {
+  const text = String(prompt || "").trim();
+  if (!text) return;
+  if (!currentScene) {
+    drawStatus.textContent = "اول یک نقاشی بساز؛ بعد می‌تونی بگی چه چیزی حذف یا تغییر کنه.";
+    return;
+  }
+  drawStatus.textContent = "PixAI داره نقاشی فعلی رو ویرایش می‌کنه…";
+  const drawButton = document.getElementById("drawBtn");
+  drawButton.disabled = true;
+  try {
+    const result = await client.call("editDrawing", [text, currentScene]);
+    const scene = result?.shapes ? result : (result?.result?.shapes ? result.result : result?.data?.shapes ? result.data : null);
+    if (!scene) throw new Error("پاسخ ویرایش از مدل دریافت نشد.");
+    renderScene(scene);
+    drawStatus.textContent = "ویرایش انجام شد! می‌تونی تغییر بعدی رو هم بگی.";
+  } catch (error) {
+    drawStatus.textContent = "ویرایش ناموفق بود: " + (error?.message || String(error));
+  } finally {
+    drawButton.disabled = false;
+  }
+};
+
+function isEditInstruction(text) {
+  return /(حذف|پاک کن|بردار|اضافه کن|اضافه|بزرگ.?تر|کوچک.?تر|تغییر بده|عوض کن|رنگ .{1,20} (?:کن|بشه)|جابجا|ببرش|بیار)/u.test(text);
 }
 
 window.draw = async (prompt) => {
