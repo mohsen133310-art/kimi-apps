@@ -95,6 +95,7 @@ export class PixAgent extends Agent<Env, PixState> {
       const message = error instanceof Error ? error.message : "خطای ناشناخته";
       stream.send("\n\nخطا در PixAI: " + message);
     }
+    stream.end();
   }
 }
 
