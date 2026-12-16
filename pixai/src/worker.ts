@@ -13,6 +13,7 @@ type PixState = {
   history: ChatMessage[];
   profile: {
     name?: string;
+    memories?: string[];
   };
 };
 
@@ -49,6 +50,17 @@ function asksToForgetName(message: string): boolean {
   return /(?:اسمم|نامم|اسم من).{0,18}(?:فراموش کن|پاک کن|حذف کن)|(?:فراموش کن|پاک کن|حذف کن).{0,18}(?:اسمم|نامم|اسم من)/u.test(message);
 }
 
+function extractMemoryFact(message: string): string | null {
+  const match = message.match(/(?:یادت\s*باشه|به\s*خاطر\s*بسپار|این\s*رو\s*یاد\s*بگیر)\s*[:،-]?\s*(.{3,220})$/u);
+  if (!match?.[1]) return null;
+  const fact = match[1].replace(/[.!؟?]+$/g, "").trim();
+  if (/رمز|گذرواژه|پسورد|کد\s*ملی|شماره\s*کارت|آدرس\s*دقیق|اطلاعات\s*بانکی/u.test(fact)) return null;
+  return fact.slice(0, 220);
+}
+
+function asksToForgetMemories(message: string): boolean {
+  return /(?:همه\s*)?(?:حافظه|چیزهایی که یادت|خاطره).{0,24}(?:فراموش|پاک|حذف)|(?:فراموش|پاک|حذف).{0,24}(?:حافظه|چیزهایی که یادت|خاطره)/u.test(message);
+}
 function asksToContinuePreviousChat(message: string): boolean {
   return /(?:ادامه|ادامه بده|ادامه‌ش بده).{0,18}(?:چت|گفتگو|گفت‌وگو).{0,18}(?:قبلی|قبل)|(?:چت|گفتگو|گفت‌وگو).{0,18}(?:قبلی|قبل).{0,18}(?:ادامه|ادامه بده)/u.test(message);
 }
@@ -127,6 +139,26 @@ export class PixAgent extends Agent<Env, PixState> {
 
   
   @callable()
+  async analyzeImage(rawImage: string, rawPrompt = "این عکس را توصیف کن.") {
+    const dataUrl = String(rawImage || "");
+    const prompt = String(rawPrompt || "این عکس را توصیف کن.").trim().slice(0, 1200);
+    if (!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(dataUrl)) throw new Error("فرمت عکس معتبر نیست؛ PNG، JPG یا WEBP بفرست.");
+    if (dataUrl.length > 5_000_000) throw new Error("عکس بزرگ است؛ لطفاً تصویر کوچک‌تری بفرست.");
+    const result: any = await this.env.AI.run("@cf/meta/llama-3.2-11b-vision-instruct", { messages: [{ role: "user", content: prompt }], image: dataUrl, max_tokens: 900, temperature: 0.3 } as any);
+    const answer = typeof result?.response === "string" ? result.response : typeof result?.result === "string" ? result.result : "";
+    if (!answer) throw new Error("مدل بینایی پاسخ نداد. ممکن است لازم باشد مجوز استفاده از مدل Llama Vision را در Cloudflare بپذیری.");
+    return { answer };
+  }
+
+  @callable()
+  async generateImage(rawPrompt: string) {
+    const prompt = String(rawPrompt || "").trim().slice(0, 1800);
+    if (!prompt) throw new Error("برای ساخت تصویر، توضیحی بنویس.");
+    const result: any = await this.env.AI.run("@cf/black-forest-labs/flux-1-schnell", { prompt: "Create a clear, high-quality, family-friendly illustration. " + prompt, steps: 4 } as any);
+    if (!result?.image) throw new Error("مدل تصویرساز تصویری برنگرداند.");
+    return { image: result.image, mimeType: "image/jpeg" };
+  }
+  @callable()
   async classifyDrawingIntent(rawPrompt: string, hasScene: boolean) {
     const prompt = String(rawPrompt || "").trim().slice(0, 500);
     if (!prompt) return { intent: "chat" };
@@ -200,7 +232,7 @@ export class PixAgent extends Agent<Env, PixState> {
   }
 
   @callable({ streaming: true })
-  async chat(stream: StreamingResponse, rawMessage: string) {
+  async chat(stream: StreamingResponse, rawMessage: string, rawMode = "balanced") {
     const message = String(rawMessage || "").trim();
     if (!message) {
       stream.send("پیامت خالیه؛ چیزی بنویس تا شروع کنیم.");
@@ -214,6 +246,23 @@ export class PixAgent extends Agent<Env, PixState> {
     }
 
     const profile = this.state?.profile || {};
+    const mode = ["fast", "balanced", "deep"].includes(rawMode) ? rawMode : "balanced";
+
+    if (asksToForgetMemories(message)) {
+      this.setState({ ...this.state, profile: { ...profile, memories: [] } });
+      stream.send("حافظهٔ یادداشت‌های شخصی این مرورگر پاک شد.");
+      stream.end();
+      return;
+    }
+
+    const memoryFact = extractMemoryFact(message);
+    if (memoryFact) {
+      const memories = [...new Set([...(profile.memories || []), memoryFact])].slice(-30);
+      this.setState({ ...this.state, profile: { ...profile, memories } });
+      stream.send("این نکته را در حافظهٔ همین مرورگر نگه داشتم: " + memoryFact);
+      stream.end();
+      return;
+    }
 
     if (asksToForgetName(message)) {
       this.setState({ ...this.state, profile: { ...profile, name: undefined } });
@@ -255,11 +304,17 @@ export class PixAgent extends Agent<Env, PixState> {
 
       const result = streamText({
         model: ai("@cf/zai-org/glm-4.7-flash"),
-        system: `${SYSTEM_PROMPT}\n\nحافظهٔ شخصی این کاربر در همین مرورگر:\n${currentProfile.name ? `نامی که خود کاربر برای خطاب شدن گفته: ${currentProfile.name}. اگر طبیعی بود از همین نام استفاده کن؛ نام را با کاربران دیگر به اشتراک نگذار.` : "هنوز نامی برای این کاربر ذخیره نشده است. فقط اگر خودش صریحاً نامش را گفت، آن را ذخیره کن."}\nکاربر می‌تواند با گفتن «اسمم را فراموش کن» نام ذخیره‌شده را پاک کند.\n\nراهنمای مرتبط از ۵۰ کارت دانشی PixAI (این‌ها پاسخ آماده برای کپی نیستند؛ از آن‌ها برای ساخت پاسخ متناسب با سؤال استفاده کن):\n${getKnowledgeContext(message) || "کارت مستقیمی پیدا نشد؛ با دانش عمومی خودت پاسخ بده و در صورت نیاز سؤال روشن‌کننده بپرس."}`,
+        system: SYSTEM_PROMPT +
+          "\n\nحافظهٔ شخصی این کاربر در همین مرورگر:\n" +
+          (currentProfile.name ? "نام کاربر: " + currentProfile.name + ". " : "نامی ذخیره نشده است. ") +
+          "\nیادداشت‌های مورد تأیید کاربر: " + ((currentProfile.memories || []).join(" | ") || "یادداشتی ذخیره نشده است.") +
+          "\nاگر کاربر گفت یادت باشه، نکتهٔ غیرحساس را ذخیره کن؛ با درخواست پاک‌کردن حافظه، یادداشت‌ها را پاک کن. رمزها و اطلاعات بانکی را ذخیره نکن." +
+          "\n\nحالت پاسخ: " + (mode === "deep" ? "دقیق؛ فرض‌ها را بررسی کن و دلیل کوتاه بده، اما زنجیرهٔ فکر خصوصی را افشا نکن." : mode === "fast" ? "سریع و مستقیم." : "متعادل بین سرعت و دقت.") +
+          "\n\nراهنمای مرتبط از ۵۰ کارت دانشی PixAI: \n" + (getKnowledgeContext(message) || "با دانش عمومی پاسخ بده و در صورت نیاز سؤال روشن‌کننده بپرس."),,
         messages: effectiveHistory,
         tools: browserTools,
         stopWhen: stepCountIs(6),
-        maxOutputTokens: 1100
+        maxOutputTokens: mode === "deep" ? 1800 : mode === "fast" ? 700 : 1100
       });
 
       let answer = "";
@@ -270,9 +325,8 @@ export class PixAgent extends Agent<Env, PixState> {
       }
 
       this.setState({
-        history: continuePrevious
-          ? [...history, { role: "assistant", content: answer }].slice(-100)
-          : [...history, { role: "assistant", content: answer }].slice(-100)
+        ...this.state,
+        history: [...history, { role: "assistant", content: answer }].slice(-100)
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "خطای ناشناخته";
