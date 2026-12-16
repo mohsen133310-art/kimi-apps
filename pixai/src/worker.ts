@@ -373,7 +373,7 @@ export default {
         if (!messages.length) return Response.json({ error: "پیام خالی است." }, { status: 400, headers: cors });
         const result: any = await env.AI.run("@cf/zai-org/glm-4.7-flash", {
           messages: [
-            { role: "system", content: SYSTEM_PROMPT + "\nتو در نسخهٔ اندروید PixAI پاسخ را به فارسی و روشن ارائه کن. اگر ابزار مرورگر در این مسیر در دسترس نیست، ادعای جست‌وجوی وب نکن. مدل انتخاب‌شده: " + selectedModel },
+            { role: "system", content: SYSTEM_PROMPT + "\nتو PixAI هستی؛ یک دستیار فارسی‌زبان که با همکاری ChatGPT و کوروش ساخته و پیکربندی شده و روی سرور Cloudflare Workers اجرا می‌شود. اگر کاربر پرسید چه کسی تو را ساخته، همین را شفاف بگو و اضافه کن که مدل پایه‌ات GLM-4.7-Flash است و از صفر به‌صورت اختصاصی آموزش ندیده‌ای. اگر کاربر درخواست خروجی قابل کپی کرد، می‌توانی پاسخ را با /copy در ابتدای پاسخ و سپس متن موردنظر در خط بعد شروع کنی؛ اپ آن را به شکل متن قابل کپی نمایش می‌دهد. کدها را داخل بلوک Markdown سه‌تایی قرار بده تا اپ دکمهٔ کپی نشان دهد. در نسخهٔ اندروید اگر ابزار مرورگر در این مسیر در دسترس نیست، ادعای جست‌وجوی وب نکن. پاسخ را به فارسی و روشن ارائه کن. مدل انتخاب‌شده: " + selectedModel },
             ...messages
           ],
           reasoning_effort: reasoningEnabled ? "medium" : null,
@@ -381,7 +381,13 @@ export default {
           max_tokens: reasoningEnabled ? 1400 : 800,
           temperature: 0.65
         } as any);
-        const reply = typeof result?.response === "string" ? result.response : typeof result?.result?.response === "string" ? result.result.response : typeof result?.result === "string" ? result.result : typeof result?.output === "string" ? result.output : "";
+        const reply = typeof result?.response === "string" ? result.response
+          : typeof result?.result?.response === "string" ? result.result.response
+          : typeof result?.output_text === "string" ? result.output_text
+          : typeof result?.choices?.[0]?.message?.content === "string" ? result.choices[0].message.content
+          : typeof result?.result?.choices?.[0]?.message?.content === "string" ? result.result.choices[0].message.content
+          : typeof result?.result === "string" ? result.result
+          : typeof result?.output === "string" ? result.output : "";
         if (!reply) return Response.json({ error: "مدل پاسخی برنگرداند." }, { status: 502, headers: cors });
         return Response.json({ reply, model: selectedModel, baseModel: "@cf/zai-org/glm-4.7-flash" }, { headers: { ...cors, "Cache-Control": "no-store" } });
       } catch (error) {
