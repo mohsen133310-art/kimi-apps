@@ -23,6 +23,8 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ImageView
+import android.widget.Spinner
+import android.widget.ArrayAdapter
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -43,6 +45,12 @@ class MainActivity : Activity() {
     private val executor = Executors.newSingleThreadExecutor()
     private val statusPoller: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     private val history = mutableListOf<Pair<String, String>>()
+    private val savedChats = mutableListOf<JSONObject>()
+    private var currentChatId = ""
+    private var nickname = ""
+    private var personalization = ""
+    private var personalMemory = ""
+    private var reasoningLevel = "medium"
     private var sessionId = ""
     private var selectedImageDataUrl: String? = null
     private lateinit var messages: LinearLayout
@@ -58,8 +66,14 @@ class MainActivity : Activity() {
         apiBase = getPreferences(MODE_PRIVATE).getString("api_base", null)?.takeIf { it.isNotBlank() } ?: defaultApiBase
         selectedModel = getPreferences(MODE_PRIVATE).getString("selected_model", "pixai-1") ?: "pixai-1"
         sessionId = getPreferences(MODE_PRIVATE).getString("session_id", null) ?: UUID.randomUUID().toString().also { getPreferences(MODE_PRIVATE).edit().putString("session_id", it).apply() }
+        nickname = getPreferences(MODE_PRIVATE).getString("nickname", "") ?: ""
+        personalization = getPreferences(MODE_PRIVATE).getString("personalization", "") ?: ""
+        personalMemory = getPreferences(MODE_PRIVATE).getString("personal_memory", "") ?: ""
+        reasoningLevel = getPreferences(MODE_PRIVATE).getString("reasoning_level", "medium") ?: "medium"
+        loadSavedChats()
         buildUi()
-        addMessage("assistant", "سلام! من PixAI هستم. مدل فعال: ${modelTitle()}. پیام خودت را بنویس تا شروع کنیم.")
+        val active = savedChats.firstOrNull { it.optString("id") == currentChatId }
+        if (active != null) restoreChatContent(active) else addMessage("assistant", "سلام! من PixAI هستم. مدل فعال: ${modelTitle()}. پیام خودت را بنویس تا شروع کنیم.")
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -76,6 +90,16 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(8), 0, dp(12))
         }
+        val menuButton = TextView(this).apply {
+            text = "☰"
+            textSize = 25f
+            setTextColor(purple)
+            gravity = Gravity.CENTER
+            contentDescription = "منوی اصلی"
+            setPadding(dp(6), dp(8), dp(12), dp(8))
+            setOnClickListener { showAppMenu() }
+        }
+        header.addView(menuButton, LinearLayout.LayoutParams(dp(42), dp(52)))
         modelSelector = TextView(this).apply {
             text = "✦  ${modelTitle()}  ▾"
             textSize = 20f
