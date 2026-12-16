@@ -348,6 +348,38 @@ export { CodemodeRuntime } from "agents/browser";
 
 export default {
   async fetch(request: Request, env: Env) {
+    const url = new URL(request.url);
+    if (url.pathname === "/api/mobile/chat") {
+      const cors = {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type"
+      };
+      if (request.method === "OPTIONS") return new Response(null, { headers: cors });
+      if (request.method !== "POST") return Response.json({ error: "Method not allowed" }, { status: 405, headers: cors });
+      try {
+        const body = await request.json() as { messages?: Array<{ role?: string; content?: string }> };
+        const messages = Array.isArray(body.messages) ? body.messages.slice(-20).map((item) => ({
+          role: item?.role === "assistant" ? "assistant" : "user",
+          content: String(item?.content || "").slice(0, 3000)
+        })).filter((item) => item.content.trim()) : [];
+        if (!messages.length) return Response.json({ error: "پیام خالی است." }, { status: 400, headers: cors });
+        const result: any = await env.AI.run("@cf/zai-org/glm-4.7-flash", {
+          messages: [
+            { role: "system", content: SYSTEM_PROMPT + "\nتو در نسخهٔ اندروید PixAI پاسخ را به فارسی و روشن ارائه کن. اگر ابزار مرورگر در این مسیر در دسترس نیست، ادعای جست‌وجوی وب نکن." },
+            ...messages
+          ],
+          max_tokens: 1100,
+          temperature: 0.65
+        } as any);
+        const reply = typeof result?.response === "string" ? result.response : typeof result?.result?.response === "string" ? result.result.response : "";
+        if (!reply) return Response.json({ error: "مدل پاسخی برنگرداند." }, { status: 502, headers: cors });
+        return Response.json({ reply, model: "@cf/zai-org/glm-4.7-flash" }, { headers: { ...cors, "Cache-Control": "no-store" } });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "خطای ناشناخته";
+        return Response.json({ error: "خطا در اجرای PixAI: " + message }, { status: 502, headers: cors });
+      }
+    }
     const agentResponse = await routeAgentRequest(request, env);
     if (agentResponse) return agentResponse;
     return env.ASSETS.fetch(request);
