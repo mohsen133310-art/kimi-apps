@@ -4,6 +4,14 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.net.Uri
+import android.util.Base64
 import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Typeface
@@ -14,6 +22,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ImageView
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -21,14 +30,21 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.io.ByteArrayOutputStream
+import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
 class MainActivity : Activity() {
     private val purple = Color.rgb(118, 85, 220)
     private val page = Color.rgb(248, 247, 252)
     private val defaultApiBase = "https://pixai-pix1.mkwrwsha83.workers.dev"
     private val executor = Executors.newSingleThreadExecutor()
+    private val statusPoller: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     private val history = mutableListOf<Pair<String, String>>()
+    private var sessionId = ""
+    private var selectedImageDataUrl: String? = null
     private lateinit var messages: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var input: EditText
@@ -41,6 +57,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         apiBase = getPreferences(MODE_PRIVATE).getString("api_base", null)?.takeIf { it.isNotBlank() } ?: defaultApiBase
         selectedModel = getPreferences(MODE_PRIVATE).getString("selected_model", "pixai-1") ?: "pixai-1"
+        sessionId = getPreferences(MODE_PRIVATE).getString("session_id", null) ?: UUID.randomUUID().toString().also { getPreferences(MODE_PRIVATE).edit().putString("session_id", it).apply() }
         buildUi()
         addMessage("assistant", "سلام! من PixAI هستم. مدل فعال: ${modelTitle()}. پیام خودت را بنویس تا شروع کنیم.")
     }
@@ -115,6 +132,15 @@ class MainActivity : Activity() {
             }
         }
         composer.addView(input, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val attach = TextView(this).apply {
+            text = "＋"
+            textSize = 25f
+            gravity = Gravity.CENTER
+            setTextColor(purple)
+            contentDescription = "پیوست عکس"
+            setOnClickListener { startActivityForResult(Intent.createChooser(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }, "انتخاب عکس"), 4102) }
+        }
+        composer.addView(attach, LinearLayout.LayoutParams(dp(42), dp(48)))
         send = Button(this).apply {
             text = "ارسال"
             textSize = 13f
